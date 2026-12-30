@@ -9,7 +9,8 @@ cd "$(dirname "$0")/.."
 
 copy_if_missing() {
   if [ ! -f "$2" ]; then
-    cp "$1" "$2"
+    # Drop CRs from a CRLF checkout: they would end up inside the values.
+    tr -d '\r' < "$1" > "$2"
     echo "created $2"
   else
     echo "$2 already exists, leaving it alone"
@@ -24,8 +25,10 @@ fill_secret() {
   local file="$1" key="$2" bytes="$3"
   local value
   value=$(openssl rand -hex "$bytes")
-  if grep -q "^${key}=replace_with_output_of_openssl_rand_hex_${bytes}\$" "$file"; then
-    sed -i.bak "s|^${key}=replace_with_output_of_openssl_rand_hex_${bytes}\$|${key}=${value}|" "$file"
+  # The optional CR is for a .env that already exists with Windows line endings.
+  local placeholder="^${key}=replace_with_output_of_openssl_rand_hex_${bytes}"$'\r'"\{0,1\}\$"
+  if grep -q "$placeholder" "$file"; then
+    sed -i.bak "s|$placeholder|${key}=${value}|" "$file"
     rm -f "${file}.bak"
     echo "generated $key in $file"
   fi

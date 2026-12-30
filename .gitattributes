@@ -3,3 +3,9 @@
 
 # Shell scripts must keep LF endings (CRLF breaks bash: "set: pipefail: invalid option name")
 *.sh text eol=lf
+
+# Copied to .env and read inside Linux containers, where a CR becomes part of the value
+*.env.example text eol=lf
+
+# Runs inside a Linux container
+*.template text eol=lf

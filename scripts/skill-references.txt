@@ -12,6 +12,7 @@ docker-compose-dev-stack/reference/backend.env.example  backend/.env.example
 docker-compose-dev-stack/reference/docker-compose.yml  docker-compose.yml
 docker-compose-dev-stack/reference/frontend.Dockerfile  frontend/Dockerfile
 docker-compose-dev-stack/reference/generate-secrets.sh  scripts/generate-secrets.sh
+docker-compose-dev-stack/reference/nginx.conf.template  frontend/nginx.conf.template
 docker-compose-dev-stack/reference/nodemon.json  backend/nodemon.json
 docker-compose-dev-stack/reference/root.env.example  .env.example
 express-rbac-permissions/reference/admin.controller.js  backend/src/controllers/admin.controller.js

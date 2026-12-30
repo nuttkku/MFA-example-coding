@@ -7,7 +7,7 @@
 > 1. **อ่าน [CI-CD.md](CI-CD.md) ก่อนเริ่มงานทุกครั้ง** — มีขั้นตอนที่ CI บังคับตรวจ (npm audit, Semgrep,
 >    docker build, Trivy image scan, smoke test) และคำสั่งรันเหมือน CI บนเครื่องตัวเองก่อน push
 > 2. แก้โค้ดแล้ว **สแกนความปลอดภัยอีกรอบก่อน commit** — อย่างน้อยรัน Semgrep ตามคำสั่งใน CI-CD.md
->    (`docker run --rm -v "$PWD:/src" semgrep/semgrep semgrep scan --config p/security-audit
+>    (`docker run --rm -v "$PWD:/src" semgrep/semgrep:1.190.0 semgrep scan --config p/security-audit
 >    --config p/secrets --config p/javascript --config p/nodejsscan --exclude node_modules
 >    --exclude "*.md" /src`) แล้วพิจารณา finding ทุกอันอย่างจริงจังก่อนตัดสินว่าเป็น false positive
 > 3. ถ้า flow ใหม่กระทบ login/2FA/RBAC ให้เพิ่ม assertion ใน [scripts/smoke-test.sh](scripts/smoke-test.sh)
@@ -55,8 +55,8 @@ README หัวข้อ "ย้ายจากชื่อเดิม" ชื
 ```
 docker-compose.yml
 ├── postgres   (postgres:16-alpine, มี healthcheck)
-├── backend    (Node 26-alpine, Express, รันด้วย nodemon)
-└── frontend   (Node 26-alpine, Vite dev server)
+├── backend    (Node 26-alpine, Express, รันด้วย nodemon — Dockerfile target `dev`)
+└── frontend   (Node 26-alpine, Vite dev server — Dockerfile target `dev`)
 
 docker-compose.keycloak.yml   (addon - รันคู่กับไฟล์บนเสมอ ไม่รันเดี่ยว)
 ├── keycloak   (quay.io/keycloak/keycloak, --import-realm จาก keycloak/realm-export.json)
@@ -68,6 +68,13 @@ docker-compose.keycloak.yml   (addon - รันคู่กับไฟล์�
 - Frontend คุยกับ backend ผ่าน **Vite dev server proxy** (`/api/*` → `http://backend:4000`) เท่านั้น
   ไม่มี CORS cross-origin จริง เพราะ browser เห็นแค่ origin เดียวคือ `localhost:5173` — คุกกี้ (cookie)
   จึงเป็น same-origin เสมอ ไม่ต้องพึ่ง `SameSite=None` หรือตั้งค่า CORS ที่ซับซ้อน
+- **Dockerfile เป็น multi-stage**: compose ใช้ `target: dev` ส่วน default (stage สุดท้าย) คือ `prod` — `image-scan` และ `cd.yml` build ตัว default
+  เดิม CD publish image ที่รัน nodemon/Vite dev server พร้อม devDependencies ทุก stage ใช้ `npm ci` (ตาม lockfile) **ห้ามย้าย `prod` ไปไม่ใช่
+  stage สุดท้าย** backend prod รัน `node` ตรง ๆ ไม่ผ่าน npm เพื่อให้ `SIGTERM` ถึง graceful shutdown และ `src/` เป็นของ root (process แก้โค้ดตัวเองไม่ได้)
+- **Frontend prod = nginx-unprivileged** ([nginx.conf.template](frontend/nginx.conf.template)): `API_PROXY_TARGET` ใส่ผ่าน envsubst ของ
+  entrypoint, `proxy_pass` ใช้ตัวแปร + `resolver` เพื่อให้ start ได้แม้ backend ยังไม่ขึ้นและตาม IP ใหม่ได้ ไม่มี fallback ไป `index.html` เพราะ routing เป็น
+  hash CSP ต้องมี `img-src data:` (QR ของ 2FA) และ `style-src 'unsafe-inline'` (component ใช้ `style=`) header ชุดนี้ใส่เฉพาะไฟล์ static —
+  `/api` ใช้ของ helmet ต้องรัน backend ด้วย `TRUST_PROXY=1` เพราะมี proxy จริงแล้ว (compose แบบ dev ยังเป็น `false`)
 - `backend/src` และ `frontend/src` mount เป็น volume เข้า container เพื่อให้แก้โค้ดแล้วเห็นผลทันที
   (`nodemon` ฝั่ง backend ตั้ง `legacyWatch: true` ใน `nodemon.json` เพราะ file-change events ผ่าน
   bind mount บน Windows/Docker Desktop มักไม่ trigger inotify ตามปกติ ต้องใช้ polling)
@@ -362,8 +369,7 @@ Admin แก้ role/สถานะของ**ตัวเอง**ให้ห�
   `X-Forwarded-For` header เพื่อปลอม `req.ip` ได้ ซึ่งจะไปเจาะ rate limiter/account lockout/audit log
   ทั้งหมดที่พึ่ง `req.ip` อยู่ ต้องตั้งเป็นจำนวน hop เอง (เช่น `"1"`) เฉพาะตอนที่มี reverse proxy จริง
   หน้า backend เท่านั้น
-- Container ทั้ง backend และ frontend รันเป็น **non-root user `node`** (`USER node` ใน Dockerfile,
-  หลังจาก `chown -R node:node /app`) ไม่ใช่ root ตาม default ของ base image
+- Container ทุกตัวรันเป็น **non-root**: `node` (dev ทั้งคู่ และ backend prod) และ `nginx` (frontend prod) ไม่ใช่ root ตาม default ของ base image
 
 ## โครงสร้างไฟล์ backend
 
@@ -699,6 +705,11 @@ Dependabot/Snyk แต่ละอันยังแดงเพราะ adviso
 
 ยืนยันกับ stack จริง: refresh พร้อมกัน 3 ตัวได้ 200/401/401 แล้ว token ของตัวที่ชนะถูก revoke ด้วย (พิสูจน์ว่าการ revoke ถูก commit), หลังพ้นล็อก password
 counter = 1 แต่ 2FA counter คงที่ 5 Audit event ใหม่: `logout`
+
+**Docker/CI (PR แยก)**: Dockerfile multi-stage, `cd.yml` ตรวจ tag ให้เป็น `vX.Y.Z` จริง (glob `v*.*.*` รับ `v1.2.3-rc1` ซึ่งจะทับ `:latest`)
+และแปลงชื่อ owner เป็นตัวเล็ก (GHCR ไม่รับตัวใหญ่), pin เวอร์ชัน image ของ Semgrep/OSV-Scanner/Gitleaks — CI จึงไม่เปลี่ยนผลเองเมื่อ scanner ออกเวอร์ชันใหม่
+แต่ **Dependabot ไม่อัปเดตให้** เพราะเป็น `docker run` ใน `run:` ต้องอัปเองทั้งใน `ci.yml` และ `CI-CD.md` ส่วนฐานข้อมูลช่องโหว่/rule ยังโหลดตัวล่าสุดทุกครั้ง
+`generate-secrets.sh` รับไฟล์ `.env` ที่เป็น CRLF ได้
 
 **บทเรียนที่ต้องจำ**: (1) retry ของ CSRF ต้องเฉพาะ `code: 'csrf'` ไม่ใช่ทุก 403 (2) บน Windows รัน smoke test ใน Linux container
 (3) Semgrep ใน container อาจสแกนแค่ไม่กี่ไฟล์ ให้ระบุ path แล้วดู `Targets scanned` (4) zod 4: `z.record(z.string(), z.unknown())`
