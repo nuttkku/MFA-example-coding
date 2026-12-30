@@ -40,7 +40,7 @@ flowchart TD
 ## CI — ตรวจสอบอัตโนมัติทุก push/PR
 
 Implementation จริงอยู่ที่ [.github/workflows/ci.yml](.github/workflows/ci.yml) รันทุกครั้งที่ push เข้า
-`main` หรือเปิด Pull Request มี 8 job ใน `ci.yml` (บวก CodeQL แยกอีก workflow) ที่ต้องผ่านทั้งหมด:
+`main` หรือเปิด Pull Request มี 11 job ใน `ci.yml` (บวก CodeQL แยกอีก workflow) ที่ต้องผ่านทั้งหมด:
 
 | Job | ทำอะไร | ทำไมต้องมี |
 |---|---|---|
@@ -53,8 +53,10 @@ Implementation จริงอยู่ที่ [.github/workflows/ci.yml](.git
 | `image-scan` | รัน [Trivy](https://trivy.dev) (ผ่าน [aquasecurity/trivy-action](https://github.com/aquasecurity/trivy-action)) สแกน image ที่ build เสร็จของทั้ง backend/frontend หา CRITICAL/HIGH ที่มี fix แล้ว | `audit`/`security-scan` ดูแค่ source กับ `package.json` — ไม่เห็นช่องโหว่ที่มาจาก OS package ของ base image (เช่น `libssl`/`libcrypto` ของ Alpine) หรือ dependency ที่ resolve จริงตอน build เท่านั้นที่ image scan เห็น |
 | `smoke-test` | `docker compose up -d --build` แล้วรัน [scripts/smoke-test.sh](scripts/smoke-test.sh) ยิง API จริงทั้ง flow: login บังคับ 2FA setup → ยืนยันโค้ด TOTP → ได้ backup codes → เปลี่ยนรหัสผ่าน (session เก่าถูก revoke) → refresh token ที่ rotate แล้วใช้ซ้ำถูกปฏิเสธและ revoke ทั้ง family → โค้ด TOTP ที่ใช้แล้วใช้ซ้ำไม่ได้ → backup code ใช้ได้ครั้งเดียว → endpoint ของ passkey (เพิ่ม passkey ต้อง step-up ด้วย TOTP, challenge ใช้ได้ครั้งเดียว, verify โดยไม่เริ่ม ceremony ถูกปฏิเสธ) → admin สร้าง user → RBAC ปฏิเสธ user ธรรมดาที่เรียก `/admin/users` (403) → logout แล้ว `/me` เป็น 401 → ใส่โค้ด 2FA ผิด 5 ครั้งแล้วบัญชีถูกล็อก 2FA (403) | Unit test ไม่พอสำหรับระบบที่หัวใจคือ "สถานะไหลผ่าน service หลายตัว" (login → 2FA → session → RBAC) — smoke test นี้คือชุดเดียวกับที่ยืนยัน flow ทั้งหมดด้วยมือตอนพัฒนาฟีเจอร์ 2FA/RBAC/SSO ครั้งแรก แปลงเป็น script ที่รันซ้ำได้ |
 | `ui-test` | `docker compose up -d --build` แยกอีกชุด แล้วรัน [e2e/ui-test.mjs](e2e/ui-test.mjs) ด้วย Playwright (Chromium) กดหน้าเว็บจริงผ่าน Vite proxy: guard, forced 2FA setup/เปลี่ยนรหัส, หน้า admin (modal/สร้าง/ค้นหา/เปลี่ยน role/disable/reset), audit log, step-up regenerate backup codes, verify ด้วย backup code, passkey ผ่าน virtual authenticator ของ Chromium (ลงทะเบียนพร้อม step-up, login แบบไม่ใช้รหัสผ่าน, ใช้แทนโค้ด TOTP, ลบแล้ว login ไม่ได้, บัญชีที่ถูก disable หรือ admin reset 2FA แล้วใช้ passkey ไม่ได้), RBAC ของ user ธรรมดา และไม่มี browser error | smoke test ยิงแค่ API — มองไม่เห็น bug ฝั่ง frontend (routing, form, modal, การคุยกับ backend จริงของหน้าเว็บ) ใช้ stack แยกเพราะต้องทำ first login ของ bootstrap admin บนฐานข้อมูลใหม่ |
+| `skills-sync` | `diff -r` ระหว่าง `skills/` กับ `.claude/skills/` แล้วรัน [scripts/check-skill-references.sh](scripts/check-skill-references.sh) | กันสำเนาใน skill ล้าหลังโค้ดจริง |
+| `keycloak-test` | รัน stack คู่กับ `docker-compose.keycloak.yml` แล้วใช้ [e2e/keycloak-test.mjs](e2e/keycloak-test.mjs) login ผ่านฟอร์ม Keycloak จริง | ทดสอบ SSO ทั้ง redirect chain ซึ่ง smoke test ทำไม่ได้ |
 
-ทั้ง 6 job รันพร้อมกัน (ไม่ block กันเอง) ยกเว้น `image-scan`/`smoke-test`/`ui-test` ที่รอ `build` ผ่านก่อน (ไม่มี
+ทุก job รันพร้อมกัน (ไม่ block กันเอง) ยกเว้น `image-scan`/`smoke-test`/`ui-test`/`keycloak-test` ที่รอ `build` ผ่านก่อน (ไม่มี
 ประโยชน์จะสแกน/รันสแตกที่ build ไม่ผ่าน) PR จะ merge ได้ก็ต่อเมื่อทุก job เขียวหมด — ไม่มี job ไหนเป็น
 "optional"
 
@@ -155,7 +157,7 @@ Implementation อยู่ที่ [.github/workflows/cd.yml](.github/workflow
 โปรเจกต์นี้เป็นตัวอย่างเพื่อการเรียนรู้ ไม่มี server/target จริงที่ตายตัว (ไม่รู้ว่าผู้ใช้จะ deploy ไป
 VM, Kubernetes, หรือ platform ไหน) — การ publish image ที่ผ่านการทดสอบแล้วคือจุดที่ "ปลอดภัยและมีประโยชน์
 กับทุกคน" ที่สุดที่จะหยุดไว้ ส่วนขั้นตอน deploy จริงปล่อยให้เป็นจุดต่อยอด (pluggable) ตามหัวข้อ
-[แนวทางต่อยอด](README.md#-แนวทางต่อยอด) ของ README — ถ้าจะต่อ ให้เพิ่ม job ใหม่ใน `cd.yml` ที่ทำงาน
+[แนวทางต่อยอด](README.th.md#-แนวทางต่อยอด) ของ README — ถ้าจะต่อ ให้เพิ่ม job ใหม่ใน `cd.yml` ที่ทำงาน
 หลัง publish สำเร็จ เช่น `ssh` ไป pull image ใหม่บน VM, หรือ trigger webhook ของ platform ที่ใช้
 
 ### Rollback
