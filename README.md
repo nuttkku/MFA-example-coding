@@ -245,7 +245,7 @@ sequenceDiagram
 
 When 2FA setup succeeds, or when the user regenerates codes on the Profile page (which needs a current TOTP code), the
 system creates 10 codes in the form `XXXX-XXXX`. They are shown **once**, and only their bcrypt hashes are stored in
-`backup_codes`. Type them with the dash. Each works once in place of a TOTP code. A conditional
+`backup_codes`. The dash is optional when typing one. Each works once in place of a TOTP code. A conditional
 `UPDATE ... WHERE used_at IS NULL` ensures that only one of several simultaneous requests with the same code succeeds.
 
 ## 🗝 Passkeys (WebAuthn / FIDO2)
@@ -540,6 +540,11 @@ using the same refresh token twice would look like theft.
 
 **Changing the password revokes every other session** of the account and issues a new one to the current device.
 
+**A temporary password only lets you set a new one.** While `must_change_password` is set (first admin login, accounts created
+or reset by an admin), every API call except `/auth/me` and `/auth/change-password` gets a `403` with
+`code: "password_change_required"`, and the frontend keeps leading back to the change-password page. New passwords must be
+10 characters or more and at most 72 bytes (UTF-8), because bcrypt ignores anything longer.
+
 ### CSRF protection
 
 On top of `SameSite=Lax`, state-changing requests (POST/PATCH/DELETE) are protected by a **double-submit token**
@@ -652,9 +657,9 @@ Each `.env.example` file documents the defaults in full.
 | POST | `/2fa/setup/confirm` | pre-auth (stage `setup`) | Checks the first code, enables 2FA, opens a session, returns backup codes |
 | POST | `/2fa/verify` | pre-auth (stage `verify`) | Checks a TOTP or backup code and opens a session |
 | POST | `/refresh` | refresh cookie | New access token; rotates the refresh token |
-| POST | `/logout` | ❌ (uses the refresh cookie if present) | Revokes the refresh token and clears the session cookies |
+| POST | `/logout` | ❌ (uses the refresh cookie if present) | Revokes the refresh token, clears all login cookies, and is recorded in the audit log |
 | GET | `/me` | ✅ | The current user |
-| POST | `/change-password` | ✅ | Needs the current password; revokes all other sessions |
+| POST | `/change-password` | ✅ | Needs the current password; revokes all other sessions. Allowed with a temporary password |
 | POST | `/2fa/backup-codes/regenerate` | ✅ + TOTP code | Replaces the backup codes; send `{ code }` |
 
 ### Passkeys (`/api/auth/passkeys`)

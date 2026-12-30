@@ -1,10 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { pool } from '../config/db.js';
 import { logger } from '../utils/logger.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+// Arbitrary but fixed: every backend instance must ask for the same lock.
+const MIGRATION_LOCK_ID = 720_413;
 const MIGRATIONS_DIR = path.join(__dirname, 'migrations');
 
 async function waitForDatabase(retries = 20, delayMs = 1500) {
@@ -26,6 +28,8 @@ export async function runMigrations() {
 
   const client = await pool.connect();
   try {
+    // Instances starting together take turns instead of applying a file twice.
+    await client.query('SELECT pg_advisory_lock($1)', [MIGRATION_LOCK_ID]);
     await client.query(`
       CREATE TABLE IF NOT EXISTS schema_migrations (
         filename TEXT PRIMARY KEY,
@@ -58,11 +62,12 @@ export async function runMigrations() {
       }
     }
   } finally {
+    await client.query('SELECT pg_advisory_unlock($1)', [MIGRATION_LOCK_ID]).catch(() => {});
     client.release();
   }
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   runMigrations()
     .then(() => {
       logger.info('Migrations complete');

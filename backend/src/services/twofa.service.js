@@ -1,6 +1,6 @@
 import { authenticator } from 'otplib';
 import QRCode from 'qrcode';
-import { pool } from '../config/db.js';
+import { pool, withTransaction } from '../config/db.js';
 import { env } from '../config/env.js';
 import { encryptSecret, decryptSecret } from '../utils/crypto.js';
 import { generateBackupCodes, normalizeBackupCode } from '../utils/backupCodes.js';
@@ -50,9 +50,12 @@ export function decryptStoredSecret(encryptedSecret) {
 export async function issueBackupCodes(userId) {
   const { plainCodes, hashedCodes } = await generateBackupCodes();
 
-  await pool.query('DELETE FROM backup_codes WHERE user_id = $1', [userId]);
   const values = hashedCodes.map((_, i) => `($1, $${i + 2})`).join(', ');
-  await pool.query(`INSERT INTO backup_codes (user_id, code_hash) VALUES ${values}`, [userId, ...hashedCodes]);
+  // Together, so a failed insert can't leave the user with no codes at all.
+  await withTransaction(async (db) => {
+    await db.query('DELETE FROM backup_codes WHERE user_id = $1', [userId]);
+    await db.query(`INSERT INTO backup_codes (user_id, code_hash) VALUES ${values}`, [userId, ...hashedCodes]);
+  });
 
   return plainCodes;
 }

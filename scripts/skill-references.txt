@@ -58,6 +58,7 @@ security-scanning-ci/reference/codeql.yml  .github/workflows/codeql.yml
 security-scanning-ci/reference/eslint.config.js  backend/eslint.config.js
 security-scanning-ci/reference/smoke-test.sh  scripts/smoke-test.sh
 security-scanning-ci/reference/ui-test.mjs  e2e/ui-test.mjs
+security-scanning-ci/reference/unit-tests/authGuards.test.js  backend/test/authGuards.test.js
 security-scanning-ci/reference/unit-tests/backupCodes.test.js  backend/test/backupCodes.test.js
 security-scanning-ci/reference/unit-tests/crypto.test.js  backend/test/crypto.test.js
 security-scanning-ci/reference/unit-tests/csrf.test.js  backend/test/csrf.test.js

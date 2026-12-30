@@ -27,3 +27,11 @@ test('a truncated auth tag is refused before decryption (truncated-tag forgery)'
   const shortTag = Buffer.from(tag, 'base64').subarray(0, 4).toString('base64');
   assert.throws(() => decryptSecret([iv, shortTag, ct].join('.')), /Invalid auth tag length/);
 });
+
+test('malformed payloads and IVs of the wrong length are refused', () => {
+  const [iv, tag, ct] = encryptSecret(sample).split('.');
+  const shortIv = Buffer.from(iv, 'base64').subarray(0, 8).toString('base64');
+  assert.throws(() => decryptSecret('not-encrypted'), /Malformed encrypted payload/);
+  assert.throws(() => decryptSecret([iv, tag, ct, 'extra'].join('.')), /Malformed encrypted payload/);
+  assert.throws(() => decryptSecret([shortIv, tag, ct].join('.')), /Invalid IV length/);
+});

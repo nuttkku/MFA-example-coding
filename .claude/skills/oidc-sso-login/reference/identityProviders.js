@@ -142,7 +142,8 @@ for (const provider of Object.values(providers)) {
 }
 
 export function getProvider(id) {
-  return providers[id];
+  // `id` comes from the URL - don't resolve inherited keys such as __proto__.
+  return Object.hasOwn(providers, id) ? providers[id] : undefined;
 }
 
 export function listEnabledProviders() {

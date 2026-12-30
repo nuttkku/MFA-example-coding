@@ -1,7 +1,7 @@
 import jwt from 'jsonwebtoken';
 import crypto from 'node:crypto';
 import { env } from '../config/env.js';
-import { pool } from '../config/db.js';
+import { pool, withTransaction } from '../config/db.js';
 import { UnauthorizedError, SessionExpiredError } from '../utils/errors.js';
 
 export const COOKIE_NAMES = {
@@ -159,12 +159,12 @@ export function verifyAccessCookie(req) {
 // database dump does not hand out usable sessions. Rotated on every use; if a
 // token that was already rotated away is ever presented again, that is a strong
 // signal of theft, so we revoke the entire session family for that user.
-export async function issueRefreshCookie(res, userId, { ipAddress, userAgent } = {}) {
+async function createRefreshToken(db, userId, { ipAddress, userAgent } = {}) {
   // Expired rows can never be used again (the JWT's own exp fails first), so
   // prune this user's whenever a new one is issued (login or rotation) instead
   // of letting the table grow forever.
   // Rotated-but-unexpired rows stay: reuse detection needs them.
-  await pool.query('DELETE FROM refresh_tokens WHERE user_id = $1 AND expires_at < now()', [userId]);
+  await db.query('DELETE FROM refresh_tokens WHERE user_id = $1 AND expires_at < now()', [userId]);
 
   const jti = crypto.randomUUID();
   const { token, maxAge } = signWithMaxAge(
@@ -173,16 +173,30 @@ export async function issueRefreshCookie(res, userId, { ipAddress, userAgent } =
     env.REFRESH_TOKEN_TTL,
   );
 
-  await pool.query(
+  await db.query(
     `INSERT INTO refresh_tokens (id, user_id, token_hash, expires_at, ip_address, user_agent)
      VALUES ($1, $2, $3, now() + ($4 || ' milliseconds')::interval, $5, $6)`,
     [jti, userId, sha256(token), maxAge, ipAddress ?? null, userAgent ?? null],
   );
 
-  setSecureCookie(res, COOKIE_NAMES.refresh, token, maxAge);
-  return jti;
+  return { jti, token, maxAge };
 }
 
+export async function issueRefreshCookie(res, userId, context) {
+  const { token, maxAge } = await createRefreshToken(pool, userId, context);
+  setSecureCookie(res, COOKIE_NAMES.refresh, token, maxAge);
+}
+
+// Row lock on the account, taken before touching its refresh tokens by both
+// rotation and "revoke everything". Without it a rotation running alongside a
+// password change could insert a token the revocation never saw. NO KEY UPDATE
+// does not block other tables' foreign-key checks against this row.
+async function lockUser(db, userId) {
+  const { rows } = await db.query('SELECT * FROM users WHERE id = $1 FOR NO KEY UPDATE', [userId]);
+  return rows[0] ?? null;
+}
+
+// Returns the user the session belongs to.
 export async function rotateRefreshCookie(req, res) {
   const token = req.cookies[COOKIE_NAMES.refresh];
   if (!token) throw new UnauthorizedError('Not authenticated');
@@ -195,59 +209,85 @@ export async function rotateRefreshCookie(req, res) {
   }
   if (payload.typ !== 'refresh') throw new UnauthorizedError('Not authenticated');
 
-  const { rows } = await pool.query('SELECT * FROM refresh_tokens WHERE id = $1', [payload.jti]);
-  const record = rows[0];
+  // One transaction: revoked_at and replaced_by change together with the new
+  // token's insert, so there is never a moment (or a crash) that leaves a token
+  // revoked but not marked as rotated, which reuse detection would miss. The
+  // outcome is returned rather than thrown so that revocations are committed.
+  const result = await withTransaction(async (db) => {
+    const user = await lockUser(db, payload.sub);
+    const { rows } = await db.query('SELECT * FROM refresh_tokens WHERE id = $1 FOR UPDATE', [payload.jti]);
+    const record = rows[0];
 
-  if (!record || record.token_hash !== sha256(token)) {
+    if (!user || !record || record.user_id !== user.id || record.token_hash !== sha256(token)) {
+      return { outcome: 'invalid' };
+    }
+
+    // Only a token that was *rotated* (replaced_by set) signals theft when it
+    // comes back. One revoked for an ordinary reason - logout, password change,
+    // admin action - is simply dead; treating it as theft would let a stale
+    // device (or whoever holds its old cookie) log the user out everywhere,
+    // including the session they just created by changing their password.
+    // Of two concurrent requests with one token, the second waits for the lock
+    // and then lands here too.
+    if (record.revoked_at) {
+      if (record.replaced_by) await revokeTokens(db, user.id);
+      return { outcome: 'revoked' };
+    }
+
+    // requireAuth already rejects disabled accounts per request, but don't keep
+    // minting fresh tokens for one either.
+    if (user.status === 'disabled') {
+      await revokeTokens(db, user.id);
+      return { outcome: 'disabled' };
+    }
+
+    const next = await createRefreshToken(db, user.id, { ipAddress: req.ip, userAgent: req.get('user-agent') });
+    await db.query('UPDATE refresh_tokens SET revoked_at = now(), replaced_by = $2 WHERE id = $1', [
+      record.id,
+      next.jti,
+    ]);
+    return { outcome: 'rotated', user, next };
+  });
+
+  if (result.outcome === 'revoked') throw new UnauthorizedError('Session revoked - please log in again');
+  if (result.outcome !== 'rotated') {
+    clearSessionCookies(res);
     throw new UnauthorizedError('Session expired, please log in again');
   }
 
-  // Only a token that was *rotated* (replaced_by set) signals theft when it
-  // comes back. One revoked for an ordinary reason - logout, password change,
-  // admin action - is simply dead; treating it as theft would let a stale
-  // device (or whoever holds its old cookie) log the user out everywhere,
-  // including the session they just created by changing their password.
-  if (record.revoked_at) {
-    if (record.replaced_by) await revokeAllForUser(payload.sub);
-    throw new UnauthorizedError('Session revoked - please log in again');
-  }
+  // Only after COMMIT: the browser must never hold a token that was rolled back.
+  setSecureCookie(res, COOKIE_NAMES.refresh, result.next.token, result.next.maxAge);
+  return result.user;
+}
 
-  // Revoke-and-check in one conditional UPDATE: if two requests present the
-  // same token concurrently, only one can flip revoked_at, and the loser is
-  // treated as reuse of a rotated token (the winner is rotating it right now).
+// Returns the id of the user whose session was ended, or null if there was none.
+export async function revokeRefreshCookie(req) {
+  const token = req.cookies[COOKIE_NAMES.refresh];
+  if (!token) return null;
+
+  let payload;
+  try {
+    payload = jwt.verify(token, env.REFRESH_TOKEN_SECRET, { algorithms: [JWT_ALGORITHM] });
+  } catch {
+    // Token already invalid/expired - nothing to revoke.
+    return null;
+  }
   const { rowCount } = await pool.query(
     'UPDATE refresh_tokens SET revoked_at = now() WHERE id = $1 AND revoked_at IS NULL',
     [payload.jti],
   );
-  if (rowCount !== 1) {
-    await revokeAllForUser(payload.sub);
-    throw new UnauthorizedError('Session revoked - please log in again');
-  }
-
-  const newJti = await issueRefreshCookie(res, payload.sub, {
-    ipAddress: req.ip,
-    userAgent: req.get('user-agent'),
-  });
-  await pool.query('UPDATE refresh_tokens SET replaced_by = $2 WHERE id = $1', [payload.jti, newJti]);
-
-  return payload.sub;
+  return rowCount === 1 ? payload.sub : null;
 }
 
-export async function revokeRefreshCookie(req) {
-  const token = req.cookies[COOKIE_NAMES.refresh];
-  if (!token) return;
-  try {
-    const payload = jwt.verify(token, env.REFRESH_TOKEN_SECRET, { algorithms: [JWT_ALGORITHM] });
-    await pool.query('UPDATE refresh_tokens SET revoked_at = now() WHERE id = $1 AND revoked_at IS NULL', [
-      payload.jti,
-    ]);
-  } catch {
-    // Token already invalid/expired - nothing to revoke.
-  }
+async function revokeTokens(db, userId) {
+  await db.query('UPDATE refresh_tokens SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL', [userId]);
 }
 
 export async function revokeAllForUser(userId) {
-  await pool.query('UPDATE refresh_tokens SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL', [userId]);
+  await withTransaction(async (db) => {
+    await lockUser(db, userId);
+    await revokeTokens(db, userId);
+  });
 }
 
 export function clearSessionCookies(res) {

@@ -1,9 +1,9 @@
 <script>
   import { onMount } from 'svelte';
-  import Router, { push } from 'svelte-spa-router';
+  import Router, { replace } from 'svelte-spa-router';
   import { wrap } from 'svelte-spa-router/wrap';
   import { authStore } from './lib/stores/auth.js';
-  import { authGuard, adminGuard, userManagementReadGuard } from './lib/guards.js';
+  import { authGuard, passwordCurrentGuard, adminGuard, userManagementReadGuard } from './lib/guards.js';
   import Navbar from './components/Navbar.svelte';
 
   import Login from './pages/Login.svelte';
@@ -18,16 +18,21 @@
   import Unauthorized from './pages/Unauthorized.svelte';
   import NotFound from './pages/NotFound.svelte';
 
+  const signedIn = [authGuard, passwordCurrentGuard];
+
   const routes = {
+    // Has no page of its own: the condition always fails, and the handler below
+    // forwards to the dashboard or the login page.
+    '/': wrap({ component: Dashboard, conditions: [() => false] }),
     '/login': Login,
     '/2fa/setup': Setup2FA,
     '/2fa/verify': Verify2FA,
-    '/2fa/backup-codes': BackupCodes,
+    '/2fa/backup-codes': wrap({ component: BackupCodes, conditions: [authGuard] }),
     '/change-password': wrap({ component: ChangePassword, conditions: [authGuard] }),
-    '/dashboard': wrap({ component: Dashboard, conditions: [authGuard] }),
-    '/profile': wrap({ component: Profile, conditions: [authGuard] }),
-    '/admin/users': wrap({ component: AdminUsers, conditions: [authGuard, userManagementReadGuard] }),
-    '/admin/audit-logs': wrap({ component: AdminAuditLog, conditions: [authGuard, adminGuard] }),
+    '/dashboard': wrap({ component: Dashboard, conditions: signedIn }),
+    '/profile': wrap({ component: Profile, conditions: signedIn }),
+    '/admin/users': wrap({ component: AdminUsers, conditions: [...signedIn, userManagementReadGuard] }),
+    '/admin/audit-logs': wrap({ component: AdminAuditLog, conditions: [...signedIn, adminGuard] }),
     '/unauthorized': Unauthorized,
     '*': NotFound,
   };
@@ -39,8 +44,12 @@
     ready = true;
   });
 
-  function handleConditionsFailed() {
-    push($authStore.status === 'authenticated' ? '/unauthorized' : '/login');
+  // replace, not push: otherwise Back returns to the guarded page and bounces
+  // straight forward again.
+  function handleConditionsFailed({ location }) {
+    if ($authStore.status !== 'authenticated') return replace('/login');
+    if ($authStore.user?.mustChangePassword) return replace('/change-password');
+    return replace(location === '/' ? '/dashboard' : '/unauthorized');
   }
 </script>
 

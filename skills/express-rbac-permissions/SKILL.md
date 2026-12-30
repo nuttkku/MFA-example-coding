@@ -21,7 +21,8 @@ export const PERMISSIONS = {
 
 Routes: `router.use(requireAuth)` first (authenticated **and** 2FA-complete), then per-route
 `requirePermission(...)`. Unknown permission strings deny by default (`roleHasPermission` returns false).
-Adding a role or permission = edit `permissions.js` only.
+Adding a role or permission = edit `permissions.js` only. `requireAuth` also refuses accounts that still have a
+temporary password (403 `code: 'password_change_required'`).
 
 ## Rules
 
@@ -48,4 +49,4 @@ Adding a role or permission = edit `permissions.js` only.
 ## Test it
 
 Smoke test: create a `user`-role account, call an admin route with it -> expect 403; manager can `GET` users
-but gets 403 on `POST`/`PATCH`; admin patching own id with role `user` -> 409 (also with upper-case id).
+but gets 403 on `POST`/`PATCH` (change the temporary passwords first, or every 403 is for the wrong reason); admin patching own id with role `user` -> 409 (also with upper-case id).

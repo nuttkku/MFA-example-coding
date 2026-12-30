@@ -1,4 +1,4 @@
-import { pool } from '../config/db.js';
+import { pool, withTransaction } from '../config/db.js';
 
 const PUBLIC_COLUMNS = `
   id, email, full_name, role, status, totp_enabled, must_change_password,
@@ -75,15 +75,17 @@ export async function enableTotp(id) {
 }
 
 export async function resetTwoFactor(id) {
-  await pool.query(
-    `UPDATE users SET totp_enabled = FALSE, totp_secret_enc = NULL, totp_last_used_step = NULL,
-       failed_2fa_attempts = 0, twofa_locked_until = NULL, updated_at = now()
-     WHERE id = $1`,
-    [id],
-  );
-  await pool.query('DELETE FROM backup_codes WHERE user_id = $1', [id]);
-  // A 2FA reset means "lost the device" - the passkeys may be on that device.
-  await pool.query('DELETE FROM webauthn_credentials WHERE user_id = $1', [id]);
+  await withTransaction(async (db) => {
+    await db.query(
+      `UPDATE users SET totp_enabled = FALSE, totp_secret_enc = NULL, totp_last_used_step = NULL,
+         failed_2fa_attempts = 0, twofa_locked_until = NULL, updated_at = now()
+       WHERE id = $1`,
+      [id],
+    );
+    await db.query('DELETE FROM backup_codes WHERE user_id = $1', [id]);
+    // A 2FA reset means "lost the device" - the passkeys may be on that device.
+    await db.query('DELETE FROM webauthn_credentials WHERE user_id = $1', [id]);
+  });
 }
 
 // Atomically records `step` as the last accepted TOTP time-step, but only if it
@@ -98,6 +100,10 @@ export async function claimTotpStep(id, step) {
   return rowCount === 1;
 }
 
+// Unlike the password counter below, this one does NOT start over when a lock
+// expires: whoever gets here already has the password, and a fresh budget every
+// 15 minutes would allow ~480 guesses a day instead of ~96. Only a successful
+// 2FA check or an admin clears it.
 export async function recordFailedTwoFactor(id, { maxAttempts, lockMinutes }) {
   await pool.query(
     `UPDATE users SET
@@ -122,16 +128,19 @@ export async function resetFailedTwoFactor(id) {
   );
 }
 
+// Once a lock has expired the count starts again at 1; otherwise a single typo
+// after the wait would lock the account straight away.
 export async function recordFailedLogin(id, { maxAttempts, lockMinutes }) {
   const { rows } = await pool.query(
-    `UPDATE users SET
-       failed_login_attempts = failed_login_attempts + 1,
-       locked_until = CASE
-         WHEN failed_login_attempts + 1 >= $2 THEN now() + ($3 || ' minutes')::interval
-         ELSE locked_until
-       END,
+    `UPDATE users u SET
+       failed_login_attempts = n.attempts,
+       locked_until = CASE WHEN n.attempts >= $2 THEN now() + ($3 || ' minutes')::interval END,
        updated_at = now()
-     WHERE id = $1
+     FROM (
+       SELECT id, CASE WHEN locked_until <= now() THEN 1 ELSE failed_login_attempts + 1 END AS attempts
+       FROM users WHERE id = $1 FOR UPDATE
+     ) n
+     WHERE u.id = n.id
      RETURNING failed_login_attempts, locked_until`,
     [id, maxAttempts, lockMinutes],
   );
@@ -164,16 +173,25 @@ export async function linkOAuthIdentity(userId, provider, providerUserId, email)
   );
 }
 
+// The account and its identity are created together: a failure in between would
+// leave an account nobody can sign in to. Throws a unique violation if either
+// already exists (see isUniqueViolation).
 // SSO-provisioned accounts have no local password (password_hash stays NULL)
 // and skip must_change_password entirely - there is no password to change
 // until/unless an admin sets one later. They still go through the same forced
 // 2FA setup as every other account.
-export async function createUserFromOAuth({ email, fullName }) {
-  const { rows } = await pool.query(
-    `INSERT INTO users (email, full_name, password_hash, role, must_change_password)
-     VALUES ($1, $2, NULL, 'user', FALSE)
-     RETURNING ${PUBLIC_COLUMNS}`,
-    [email.toLowerCase(), fullName],
-  );
-  return rows[0];
+export async function createUserFromOAuth({ email, fullName, provider, providerUserId, providerEmail }) {
+  return withTransaction(async (db) => {
+    const { rows } = await db.query(
+      `INSERT INTO users (email, full_name, password_hash, role, must_change_password)
+       VALUES ($1, $2, NULL, 'user', FALSE)
+       RETURNING ${PUBLIC_COLUMNS}`,
+      [email.toLowerCase(), fullName],
+    );
+    await db.query(
+      'INSERT INTO oauth_identities (user_id, provider, provider_user_id, email) VALUES ($1, $2, $3, $4)',
+      [rows[0].id, provider, providerUserId, providerEmail],
+    );
+    return rows[0];
+  });
 }

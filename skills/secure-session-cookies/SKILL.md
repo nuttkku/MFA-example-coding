@@ -29,12 +29,18 @@ object spreads. Use `jwt.verify`, not `jwt.decode`, even to read back `exp` of a
 
 ## Refresh rotation + reuse detection
 
-- Every use revokes the old token (`UPDATE ... SET revoked_at=now() WHERE id=$1 AND revoked_at IS NULL`,
-  check `rowCount === 1` - concurrent use of one token can only win once), sets `replaced_by`, issues a new one.
+- Every use runs in **one transaction**: lock the user row, lock the token row, insert the new token, set
+  `revoked_at` + `replaced_by` on the old one. Concurrent use of one token wins only once, and a crash can never leave
+  a token revoked but not marked as rotated. "Revoke everything" takes the same user lock, so a rotation running
+  beside a password change cannot slip a new token past it.
+- **Do not throw inside that transaction on reuse**: the rollback would undo the very revocation the theft signal
+  asks for. Return an outcome, commit, then throw. Set the cookie only after commit.
 - Presenting a token that was **rotated** (`replaced_by` set) => assume theft => revoke every session of that
   user. A token revoked for other reasons (logout, password change, admin) is just a 401 - otherwise a stale
   device would sign the user out everywhere, including the session created by their password change.
 - `/refresh` re-checks the user exists and is not disabled before issuing.
+- While `must_change_password` is set, `requireAuth` answers 403 `code: 'password_change_required'`; only `/me` and
+  `/change-password` opt out (`requireAuthAllowingPasswordChange`). A redirect in the UI alone does not enforce it.
 - Password change: revoke all refresh tokens, then issue a fresh session for the current device.
 - Known limit: already-issued access JWTs stay valid until they expire (stateless).
 - Prune the user's expired `refresh_tokens` rows when issuing a new one (they can never verify again); keep

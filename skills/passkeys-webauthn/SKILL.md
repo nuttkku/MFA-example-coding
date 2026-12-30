@@ -35,7 +35,7 @@ signature checks (same reasoning as using `openid-client` for OIDC). Mounted at 
 - Register with `residentKey: 'required'` (needed for username-less login), `userVerification: 'required'`,
   `attestationType: 'none'`, and `excludeCredentials` for the user's existing credentials.
 - **User handle = the user's random UUID**, not email (WebAuthn 14.6.1); on login check the returned
-  `userHandle` matches the credential's owner.
+  `userHandle` matches the credential's owner (it is client input: a malformed one is a failed login, not a 500).
 - Passwordless login: reject `status === 'disabled'` (return a clear 403), do **not** apply password lockout
   (same DoS reasoning as SSO), reject accounts without TOTP enabled.
 - **Admin reset 2FA also deletes all of that user's passkeys** (reset = "device lost").

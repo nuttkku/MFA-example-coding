@@ -11,6 +11,8 @@
   let loading = $state(true);
   let error = $state('');
   let info = $state('');
+  // Shown inside the open modal - the page's own alert is behind the backdrop.
+  let modalError = $state('');
 
   let showCreateModal = $state(false);
   let newUser = $state({ email: '', fullName: '', role: 'user', temporaryPassword: '' });
@@ -35,9 +37,9 @@
     return result;
   }
 
-  async function loadUsers() {
+  async function loadUsers({ clearError = true } = {}) {
     loading = true;
-    error = '';
+    if (clearError) error = '';
     try {
       const result = await api.admin.listUsers(search);
       users = result.users;
@@ -48,23 +50,24 @@
     }
   }
 
-  onMount(loadUsers);
+  onMount(() => loadUsers());
 
   function openCreateModal() {
     newUser = { email: '', fullName: '', role: 'user', temporaryPassword: generateTempPassword() };
+    modalError = '';
     showCreateModal = true;
   }
 
   async function submitCreateUser() {
     creating = true;
-    error = '';
+    modalError = '';
     try {
       await api.admin.createUser(newUser);
       showCreateModal = false;
       info = `User created. Share this temporary password with them: ${newUser.temporaryPassword}`;
       await loadUsers();
     } catch (err) {
-      error = err instanceof ApiError ? err.message : 'Could not create user.';
+      modalError = err instanceof ApiError ? err.message : 'Could not create user.';
     } finally {
       creating = false;
     }
@@ -77,7 +80,8 @@
       await loadUsers();
     } catch (err) {
       error = err instanceof ApiError ? err.message : 'Could not update role.';
-      await loadUsers();
+      // Reload to put the select back to the saved role, keeping the message.
+      await loadUsers({ clearError: false });
     }
   }
 
@@ -92,18 +96,19 @@
   }
 
   function openResetPassword(user) {
+    modalError = '';
     resetPasswordTarget = { ...user, temporaryPassword: generateTempPassword() };
   }
 
   async function submitResetPassword() {
     resettingPassword = true;
-    error = '';
+    modalError = '';
     try {
       await api.admin.resetPassword(resetPasswordTarget.id, resetPasswordTarget.temporaryPassword);
       info = `Password reset. Share this temporary password with them: ${resetPasswordTarget.temporaryPassword}`;
       resetPasswordTarget = null;
     } catch (err) {
-      error = err instanceof ApiError ? err.message : 'Could not reset password.';
+      modalError = err instanceof ApiError ? err.message : 'Could not reset password.';
     } finally {
       resettingPassword = false;
     }
@@ -150,7 +155,7 @@
   {/if}
 
   <div class="card">
-    <form class="row" style="margin-bottom:1rem;" onsubmit={preventDefault(loadUsers)}>
+    <form class="row" style="margin-bottom:1rem;" onsubmit={preventDefault(() => loadUsers())}>
       <input placeholder="Search by name or email…" bind:value={search} style="max-width:280px;" />
       <button class="btn btn-secondary" type="submit">Search</button>
     </form>
@@ -220,6 +225,9 @@
   <div class="modal-backdrop" role="presentation" onclick={self(() => (showCreateModal = false))}>
     <div class="modal" role="dialog" aria-modal="true" aria-labelledby="create-user-title">
       <h2 id="create-user-title">Create user</h2>
+      {#if modalError}
+        <div class="alert alert-error">{modalError}</div>
+      {/if}
       <form onsubmit={preventDefault(submitCreateUser)}>
         <div class="field">
           <label for="new-email">Email</label>
@@ -255,6 +263,9 @@
   <div class="modal-backdrop" role="presentation" onclick={self(() => (resetPasswordTarget = null))}>
     <div class="modal" role="dialog" aria-modal="true" aria-labelledby="reset-password-title">
       <h2 id="reset-password-title">Reset password for {resetPasswordTarget.email}</h2>
+      {#if modalError}
+        <div class="alert alert-error">{modalError}</div>
+      {/if}
       <form onsubmit={preventDefault(submitResetPassword)}>
         <div class="field">
           <label for="reset-password">Temporary password</label>

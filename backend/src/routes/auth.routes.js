@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { requireAuth, requirePreAuth } from '../middleware/auth.middleware.js';
+import { requireAuth, requireAuthAllowingPasswordChange, requirePreAuth } from '../middleware/auth.middleware.js';
 import { loginLimiter, twoFaLimiter, generalLimiter } from '../middleware/rateLimit.middleware.js';
 import * as auth from '../controllers/auth.controller.js';
 
@@ -17,10 +17,10 @@ router.post('/2fa/verify', twoFaLimiter, requirePreAuth('verify'), auth.verifyTw
 router.post('/refresh', auth.refresh);
 router.post('/logout', auth.logout);
 
-router.get('/me', requireAuth, auth.me);
+router.get('/me', requireAuthAllowingPasswordChange, auth.me);
 // Rate-limited like login: it checks the current password, so an unlimited
 // endpoint would let a stolen session brute-force that password.
-router.post('/change-password', loginLimiter, requireAuth, auth.changePassword);
+router.post('/change-password', loginLimiter, requireAuthAllowingPasswordChange, auth.changePassword);
 router.post('/2fa/backup-codes/regenerate', twoFaLimiter, requireAuth, auth.regenerateBackupCodes);
 
 export default router;

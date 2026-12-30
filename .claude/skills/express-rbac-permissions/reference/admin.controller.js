@@ -1,6 +1,6 @@
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { hashSecret } from '../utils/password.js';
-import { ConflictError, NotFoundError } from '../utils/errors.js';
+import { ConflictError, NotFoundError, isUniqueViolation } from '../utils/errors.js';
 import {
   createUserSchema,
   updateUserSchema,
@@ -42,11 +42,18 @@ export const getUsers = asyncHandler(async (req, res) => {
 export const postUser = asyncHandler(async (req, res) => {
   const { email, fullName, role, temporaryPassword } = createUserSchema.parse(req.body);
 
-  const existing = await findByEmail(email);
-  if (existing) throw new ConflictError('A user with this email already exists');
+  const emailTaken = () => new ConflictError('A user with this email already exists');
+  if (await findByEmail(email)) throw emailTaken();
 
   const passwordHash = await hashSecret(temporaryPassword);
-  const user = await createUser({ email, fullName, passwordHash, role });
+  let user;
+  try {
+    user = await createUser({ email, fullName, passwordHash, role });
+  } catch (err) {
+    // Someone else created it while the password was being hashed.
+    if (isUniqueViolation(err)) throw emailTaken();
+    throw err;
+  }
 
   await recordEvent({
     userId: req.user.id,
