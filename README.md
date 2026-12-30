@@ -151,6 +151,27 @@ bash scripts/smoke-test.sh        # automated API test of the main flows (stack 
 > When running with Keycloak, add `-f docker-compose.yml -f docker-compose.keycloak.yml` to every `docker compose`
 > command, not only `up`.
 
+### Production images
+
+Each Dockerfile has two targets. Compose builds `dev`. `docker build` builds the default, `prod`, which is also what CI scans
+and what a `vX.Y.Z` tag publishes to GHCR:
+
+```bash
+docker build -t mfa-example-backend ./backend      # node, production dependencies only, port 4000
+docker build -t mfa-example-frontend ./frontend    # static files behind non-root nginx, port 8080
+```
+
+| Setting | Container | Value |
+|---|---|---|
+| `API_PROXY_TARGET` | frontend | Where nginx sends `/api`, as `http://host:port` without a path (default `http://backend:4000`) |
+| `FRONTEND_ORIGIN` | backend | The address users type in the browser |
+| `TRUST_PROXY` | backend | `1`, or one more for each further proxy (such as an HTTPS load balancer); otherwise all users share one rate limit |
+| `COOKIE_SECURE` | backend | `true` once the site is on HTTPS |
+
+The backend also needs the database settings and secrets from [`backend/.env.example`](backend/.env.example). It runs with
+`NODE_ENV=production`, so the test account is not created. Do not publish the backend's port: with `TRUST_PROXY` set, anyone
+who reaches it directly could fake their IP address.
+
 ### Migrating from the old name (2fa-example)
 
 This project used to be called **2FA Example** (`2FA-example-coding`). The Compose project name changed from
@@ -719,8 +740,8 @@ Some things are left out to keep the code readable and focused on 2FA, RBAC and 
 - **Passkeys need TOTP first**, so there is always a way to recover the account. Passkey autofill (conditional UI) is not
   supported.
 - **Account lockout does not apply to SSO**, so that knowing someone's email is not enough to lock them out.
-- The frontend runs on the Vite dev server. For a real deployment, run `vite build` and serve the result with a proper web
-  server.
+- **Docker Compose runs the development images** (nodemon and the Vite dev server). For a real deployment use the
+  [production images](#production-images).
 - CI tests SSO only with Keycloak. Facebook and LINE need real accounts and are tested by hand.
 
 ## 🌱 Ideas for extending it
@@ -730,7 +751,7 @@ Some things are left out to keep the code readable and focused on 2FA, RBAC and 
 - Add passkey autofill (`autocomplete="username webauthn"` + `useBrowserAutofill`) and the Signal API
   (`PublicKeyCredential.signalUnknownCredential`), so authenticators forget passkeys deleted on the server.
 - Add an "active sessions" page where users can revoke individual refresh tokens.
-- Write a multi-stage production Dockerfile with `vite build` and nginx.
+- Deploy the [production images](#production-images) somewhere, with HTTPS in front.
 - Add Google, Microsoft or another OIDC provider using only the existing `OIDC_*` settings.
 - Ask for a TOTP code before a password change too. Today this step-up covers backup codes and adding passkeys.
 

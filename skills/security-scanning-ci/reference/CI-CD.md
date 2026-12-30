@@ -44,13 +44,13 @@ Implementation จริงอยู่ที่ [.github/workflows/ci.yml](.git
 
 | Job | ทำอะไร | ทำไมต้องมี |
 |---|---|---|
-| `quality` | `npm run lint` (ESLint) + `prettier --check` + `npm test` (unit test ของ backend ด้วย `node:test`, ไม่ต้องใช้ DB) แยก matrix backend/frontend | เร็วที่สุดในทุก job (ไม่ต้อง build image) จับ bug ระดับฟังก์ชันและรูปแบบโค้ดก่อนถึง smoke test |
+| `quality` | `npm run lint` (ESLint) + `prettier --check` + `npm test` (unit test ของ backend ด้วย `node:test`, ไม่ต้องใช้ DB) แยก matrix backend/frontend (`prettier --check` ตรวจทั้ง repo จึงรันแค่ใน matrix backend) | เร็วที่สุดในทุก job (ไม่ต้อง build image) จับ bug ระดับฟังก์ชันและรูปแบบโค้ดก่อนถึง smoke test |
 | `audit` | `npm audit --audit-level=high` ทั้ง `backend/`, `frontend/` และ `e2e/` (แยก job ด้วย matrix, `fail-fast: false` ให้เห็นผลครบทุกตัว) | จับ dependency ที่มีช่องโหว่รู้จักแล้วก่อนที่จะหลุดเข้า image |
 | `security-scan` | รัน [Semgrep](https://semgrep.dev) (ผ่าน Docker image `semgrep/semgrep`) ด้วย ruleset `p/security-audit`, `p/secrets`, `p/javascript`, `p/nodejsscan` แล้ว `--error` (fail ถ้าเจอ finding) | จับ pattern ที่เป็นช่องโหว่จริง เช่น GCM ที่ไม่ pin auth tag length, secret ที่ hardcode ในโค้ด — วิธีเดียวกับที่ใช้ตรวจโปรเจกต์นี้จริงตอนพัฒนา (ดู [CLAUDE.md](CLAUDE.md#ผลการสแกนความปลอดภัย)) |
 | `osv-scan` | [OSV-Scanner](https://google.github.io/osv-scanner/) สแกน lockfile ทั้ง 3 โฟลเดอร์กับฐานข้อมูล OSV | เป็นแหล่งข้อมูลช่องโหว่คนละฐานกับ `npm audit` (ทดแทน `snyk test` ตอนโควตา Snyk หมด) — advisory ที่ยังไม่มีเวอร์ชันแก้และตรวจแล้วว่าไม่กระทบ ignore ได้ใน `osv-scanner.toml` ข้าง lockfile (ต้องมี `reason` + `ignoreUntil`) |
 | `secret-scan` | [Gitleaks](https://github.com/gitleaks/gitleaks) สแกน git history ทั้งหมด (`fetch-depth: 0`) ตั้งค่าที่ [.gitleaks.toml](.gitleaks.toml) | จับ secret ที่เคย commit แม้ลบออกจากไฟล์ล่าสุดแล้ว |
-| `build` | `docker compose build` — build ทั้ง backend และ frontend image | กัน Dockerfile พังแบบไม่มีใครรู้จนกว่าจะ deploy จริง |
-| `image-scan` | รัน [Trivy](https://trivy.dev) (ผ่าน [aquasecurity/trivy-action](https://github.com/aquasecurity/trivy-action)) สแกน image ที่ build เสร็จของทั้ง backend/frontend หา CRITICAL/HIGH ที่มี fix แล้ว | `audit`/`security-scan` ดูแค่ source กับ `package.json` — ไม่เห็นช่องโหว่ที่มาจาก OS package ของ base image (เช่น `libssl`/`libcrypto` ของ Alpine) หรือ dependency ที่ resolve จริงตอน build เท่านั้นที่ image scan เห็น |
+| `build` | `docker compose build` — build ทั้ง backend และ frontend image (target `dev`; target `prod` ถูก build ใน `image-scan`) | กัน Dockerfile พังแบบไม่มีใครรู้จนกว่าจะ deploy จริง |
+| `image-scan` | รัน [Trivy](https://trivy.dev) (ผ่าน [aquasecurity/trivy-action](https://github.com/aquasecurity/trivy-action)) สแกน image target `prod` (ตัวเดียวกับที่ CD publish) ของทั้ง backend/frontend หา CRITICAL/HIGH ที่มี fix แล้ว | `audit`/`security-scan` ดูแค่ source กับ `package.json` — ไม่เห็นช่องโหว่ที่มาจาก OS package ของ base image (เช่น `libssl`/`libcrypto` ของ Alpine) หรือ dependency ที่ resolve จริงตอน build เท่านั้นที่ image scan เห็น |
 | `smoke-test` | `docker compose up -d --build` แล้วรัน [scripts/smoke-test.sh](scripts/smoke-test.sh) ยิง API จริงทั้ง flow: login บังคับ 2FA setup → ยืนยันโค้ด TOTP → ได้ backup codes → เปลี่ยนรหัสผ่าน (session เก่าถูก revoke) → refresh token ที่ rotate แล้วใช้ซ้ำถูกปฏิเสธและ revoke ทั้ง family → โค้ด TOTP ที่ใช้แล้วใช้ซ้ำไม่ได้ → backup code ใช้ได้ครั้งเดียว → endpoint ของ passkey (เพิ่ม passkey ต้อง step-up ด้วย TOTP, challenge ใช้ได้ครั้งเดียว, verify โดยไม่เริ่ม ceremony ถูกปฏิเสธ) → admin สร้าง user → RBAC ปฏิเสธ user ธรรมดาที่เรียก `/admin/users` (403) → logout แล้ว `/me` เป็น 401 → ใส่โค้ด 2FA ผิด 5 ครั้งแล้วบัญชีถูกล็อก 2FA (403) | Unit test ไม่พอสำหรับระบบที่หัวใจคือ "สถานะไหลผ่าน service หลายตัว" (login → 2FA → session → RBAC) — smoke test นี้คือชุดเดียวกับที่ยืนยัน flow ทั้งหมดด้วยมือตอนพัฒนาฟีเจอร์ 2FA/RBAC/SSO ครั้งแรก แปลงเป็น script ที่รันซ้ำได้ |
 | `ui-test` | `docker compose up -d --build` แยกอีกชุด แล้วรัน [e2e/ui-test.mjs](e2e/ui-test.mjs) ด้วย Playwright (Chromium) กดหน้าเว็บจริงผ่าน Vite proxy: guard, forced 2FA setup/เปลี่ยนรหัส, หน้า admin (modal/สร้าง/ค้นหา/เปลี่ยน role/disable/reset), audit log, step-up regenerate backup codes, verify ด้วย backup code, passkey ผ่าน virtual authenticator ของ Chromium (ลงทะเบียนพร้อม step-up, login แบบไม่ใช้รหัสผ่าน, ใช้แทนโค้ด TOTP, ลบแล้ว login ไม่ได้, บัญชีที่ถูก disable หรือ admin reset 2FA แล้วใช้ passkey ไม่ได้), RBAC ของ user ธรรมดา และไม่มี browser error | smoke test ยิงแค่ API — มองไม่เห็น bug ฝั่ง frontend (routing, form, modal, การคุยกับ backend จริงของหน้าเว็บ) ใช้ stack แยกเพราะต้องทำ first login ของ bootstrap admin บนฐานข้อมูลใหม่ |
 | `skills-sync` | `diff -r` ระหว่าง `skills/` กับ `.claude/skills/` แล้วรัน [scripts/check-skill-references.sh](scripts/check-skill-references.sh) | กันสำเนาใน skill ล้าหลังโค้ดจริง |
@@ -59,6 +59,9 @@ Implementation จริงอยู่ที่ [.github/workflows/ci.yml](.git
 ทุก job รันพร้อมกัน (ไม่ block กันเอง) ยกเว้น `image-scan`/`smoke-test`/`ui-test`/`keycloak-test` ที่รอ `build` ผ่านก่อน (ไม่มี
 ประโยชน์จะสแกน/รันสแตกที่ build ไม่ผ่าน) PR จะ merge ได้ก็ต่อเมื่อทุก job เขียวหมด — ไม่มี job ไหนเป็น
 "optional"
+
+**เวอร์ชันของ Semgrep, OSV-Scanner และ Gitleaks ถูก pin** ใน `ci.yml` เพื่อไม่ให้ CI แดงเองเมื่อเครื่องมือออกเวอร์ชันใหม่ (rule และฐานข้อมูลช่องโหว่ยังโหลดล่าสุดทุกครั้ง)
+Dependabot อัปเดต image ใน `docker run` ให้ไม่ได้ ต้องอัปเองทั้งใน `ci.yml` และคำสั่งในไฟล์นี้
 
 **CodeQL** อยู่ใน [.github/workflows/codeql.yml](.github/workflows/codeql.yml) (query suite `security-extended`, รันทุก push/PR และทุกวันจันทร์) ผลขึ้นที่ tab Security → Code scanning ของ GitHub — repo เป็น public จึงใช้ฟรี (ถ้าเปลี่ยนเป็น private ต้องมี GitHub Advanced Security) เป็นตัวแทน `snyk code test` ที่ใกล้ที่สุด (data-flow analysis)
 
@@ -71,7 +74,7 @@ Scan image ทั้งใบเจอช่องโหว่ที่ไม่
 1. **npm CLI เองมี dependency ของตัวเอง** (`tar`, `glob`, `minimatch`, ...) อยู่ใต้
    `/usr/local/lib/node_modules/npm/node_modules/` — เป็น dependency ของ npm ตอนติดตั้ง package
    ไม่ใช่ของแอปเรา (แอปเราอยู่ที่ `/app/node_modules`) และไม่ถูกเรียกใช้ตอน container รันจริงเลย
-   → ใช้ `skip-dirs` ตัด path นี้ออกจากการสแกนไปเลย (ไม่ไล่ ignore เป็นราย CVE เพราะจะโผล่ CVE ใหม่
+   → ใช้ `skip-dirs` (เฉพาะ image backend — frontend prod เป็น nginx ไม่มี npm) ตัด path นี้ออกจากการสแกนไปเลย (ไม่ไล่ ignore เป็นราย CVE เพราะจะโผล่ CVE ใหม่
    เรื่อย ๆ ทุกครั้งที่ base image อัปเดต)
 
 (เดิมมีอีก 2 กลุ่ม: binary Go ของ `esbuild` ที่ต้อง `skip-files` และ CVE ของ `vite` ที่ต้องอยู่ใน
@@ -107,13 +110,13 @@ cd backend && npm ci && npm audit --audit-level=high && cd ..
 cd frontend && npm ci && npm audit --audit-level=high && cd ..
 
 # 2) security scan (ใช้ Docker, ไม่ต้องติดตั้ง semgrep เอง)
-docker run --rm -v "$PWD:/src" semgrep/semgrep \
+docker run --rm -v "$PWD:/src" semgrep/semgrep:1.190.0 \
   semgrep scan --config p/security-audit --config p/secrets --config p/javascript --config p/nodejsscan \
   --exclude node_modules --exclude "*.md" --error /src
 
 # 2b) OSV + secrets
-docker run --rm -v "$PWD:/src" ghcr.io/google/osv-scanner:latest scan source -r /src
-docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:latest detect --source /repo --no-banner --redact
+docker run --rm -v "$PWD:/src" ghcr.io/google/osv-scanner:v2.8.1 scan source -r /src
+docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:v8.30.1 detect --source /repo --no-banner --redact
 
 # 3) build
 docker compose build
@@ -125,8 +128,7 @@ docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:lates
   --severity CRITICAL,HIGH --ignore-unfixed \
   --skip-dirs /usr/local/lib/node_modules/npm mfa-example-backend:scan
 docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:latest image \
-  --severity CRITICAL,HIGH --ignore-unfixed \
-  --skip-dirs /usr/local/lib/node_modules/npm mfa-example-frontend:scan
+  --severity CRITICAL,HIGH --ignore-unfixed mfa-example-frontend:scan
 
 # 5) smoke test แบบเต็ม
 bash scripts/generate-secrets.sh   # ถ้ายังไม่มี .env
@@ -147,8 +149,9 @@ docker compose down -v
 Implementation อยู่ที่ [.github/workflows/cd.yml](.github/workflows/cd.yml) trigger ด้วย git tag รูปแบบ
 `vX.Y.Z` (semantic versioning) เท่านั้น — ไม่ trigger จาก push ปกติเข้า `main`
 
-ทำงาน 2 อย่างต่อ service (backend, frontend):
-1. Build image จาก `Dockerfile` ของ service นั้น
+ทำงานต่อ service (backend, frontend):
+0. ตรวจว่า tag เป็น `vX.Y.Z` ตรงรูปแบบ (`v1.2.3-rc1` ไม่ publish เพราะจะทับ `:latest`)
+1. Build image target `prod` จาก `Dockerfile` ของ service นั้น
 2. Push ขึ้น [GitHub Container Registry](https://ghcr.io) เป็น 2 tag: เลขเวอร์ชันที่ tag ไว้ (เช่น
    `ghcr.io/<owner>/mfa-example-backend:1.2.0`) และ `:latest`
 

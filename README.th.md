@@ -157,6 +157,26 @@ bash scripts/smoke-test.sh        # ทดสอบ flow หลักทั้�
 > ถ้ารันแบบมี Keycloak ต้องใส่ `-f docker-compose.yml -f docker-compose.keycloak.yml` ทุกคำสั่ง
 > `docker compose` เหมือนกันตอน `up`, ไม่ใช่แค่ตอนแรก
 
+### Image สำหรับ production
+
+Dockerfile ทั้งสองมี 2 target: Compose build ตัว `dev` ส่วน `docker build` เฉย ๆ ได้ตัว default คือ `prod` ซึ่งเป็นตัวเดียวกับที่ CI สแกน
+และที่ publish ขึ้น GHCR เมื่อ push tag `vX.Y.Z`
+
+```bash
+docker build -t mfa-example-backend ./backend      # node + dependency เฉพาะที่ใช้จริง, port 4000
+docker build -t mfa-example-frontend ./frontend    # ไฟล์ static หลัง nginx แบบ non-root, port 8080
+```
+
+| ค่า | Container | ตั้งเป็น |
+|---|---|---|
+| `API_PROXY_TARGET` | frontend | ปลายทางที่ nginx ส่ง `/api` ไป รูปแบบ `http://host:port` ไม่มี path (default `http://backend:4000`) |
+| `FRONTEND_ORIGIN` | backend | ที่อยู่ที่ผู้ใช้พิมพ์ใน browser |
+| `TRUST_PROXY` | backend | `1` และบวกเพิ่มทีละ 1 ต่อ proxy ที่อยู่หน้าอีกชั้น (เช่น load balancer ที่ทำ HTTPS) ถ้าไม่ตั้ง ผู้ใช้ทุกคนจะใช้โควตา rate limit ร่วมกัน |
+| `COOKIE_SECURE` | backend | `true` เมื่อเว็บใช้ HTTPS แล้ว |
+
+Backend ยังต้องมีค่าฐานข้อมูลและ secret ตาม [`backend/.env.example`](backend/.env.example) รันด้วย `NODE_ENV=production` จึงไม่สร้างบัญชีทดสอบ
+อย่าเปิด port ของ backend ออกภายนอก เพราะเมื่อตั้ง `TRUST_PROXY` แล้ว คนที่ต่อตรงเข้ามาจะปลอม IP ได้
+
 ### ย้ายจากชื่อเดิม (2fa-example)
 
 ชื่อ compose project เปลี่ยนจาก `2fa-example` เป็น `mfa-example` ทำให้ Docker volume ของ Postgres เปลี่ยนชื่อตาม
@@ -758,8 +778,7 @@ smoke test แบบ end-to-end ([scripts/smoke-test.sh](scripts/smoke-test.sh))
   เป็นทางกู้บัญชีเสมอ และยังไม่รองรับ conditional UI (passkey autofill ในช่อง email) เพื่อให้โค้ดฝั่ง frontend เรียบง่าย
 - **Account lockout ไม่ครอบคลุม SSO login** — ตั้งใจ (กันไม่ให้ใครแค่รู้ email เหยื่อแล้วยิงรหัสผ่านผิด
   จนล็อก SSO ของเหยื่อไปด้วย) ดูเหตุผลเต็มใน [CLAUDE.md](CLAUDE.md)
-- Frontend เป็น Vite dev server ตรง ๆ (ไม่ได้ build เป็น static + nginx) — เหมาะกับการรันเพื่อเรียนรู้/
-  พัฒนา ถ้าจะ deploy จริงควร `vite build` แล้ว serve ผ่าน web server ที่เหมาะสม
+- **Docker Compose รัน image แบบ dev** (nodemon และ Vite dev server) — ถ้าจะ deploy จริงให้ใช้ [image สำหรับ production](#image-สำหรับ-production)
 - CI ทดสอบ SSO อัตโนมัติเฉพาะ Keycloak (job `keycloak-test`) — Facebook/LINE ต้องใช้บัญชีจริงของ provider จึงทดสอบมือเท่านั้น
 
 ## 🌱 แนวทางต่อยอด
@@ -769,7 +788,7 @@ smoke test แบบ end-to-end ([scripts/smoke-test.sh](scripts/smoke-test.sh))
 - เพิ่ม conditional UI ของ passkey (`autocomplete="username webauthn"` + `useBrowserAutofill`) ให้ browser เสนอ passkey
   ในช่อง email เอง และส่ง Signal API (`PublicKeyCredential.signalUnknownCredential`) ให้ authenticator ลบ passkey ที่ถูกลบฝั่ง server แล้ว
 - เพิ่มหน้า "sessions ที่ active อยู่" ให้ผู้ใช้เห็นและ revoke refresh token ของตัวเองได้เป็นรายตัว
-- ทำ `vite build` + nginx multi-stage Dockerfile สำหรับ production
+- Deploy [image สำหรับ production](#image-สำหรับ-production) ขึ้น server จริง พร้อม HTTPS ด้านหน้า
 - เพิ่ม Google/Microsoft/GitHub ผ่าน config `OIDC_*` เดิม (ไม่ต้องเขียนโค้ดใหม่ แค่ใส่ issuer/client id
   ของ provider นั้น)
 - บังคับ step-up (ใส่โค้ด TOTP อีกครั้ง) ก่อนเปลี่ยนรหัสผ่านด้วย (ตอนนี้บังคับแล้วเฉพาะ regenerate backup codes และการเพิ่ม passkey)

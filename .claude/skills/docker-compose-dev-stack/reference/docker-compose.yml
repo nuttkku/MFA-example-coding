@@ -23,6 +23,7 @@ services:
   backend:
     build:
       context: ./backend
+      target: dev
     restart: unless-stopped
     env_file:
       - ./backend/.env
@@ -47,6 +48,7 @@ services:
   frontend:
     build:
       context: ./frontend
+      target: dev
     restart: unless-stopped
     env_file:
       - ./frontend/.env

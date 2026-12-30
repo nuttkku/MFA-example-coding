@@ -45,6 +45,7 @@
 | [Vite](https://vitejs.dev) | Dev server / build tool (รวมถึง dev proxy ไป backend) |
 | [@sveltejs/vite-plugin-svelte](https://github.com/sveltejs/vite-plugin-svelte) | ผนวก Svelte เข้ากับ Vite |
 | [@simplewebauthn/browser](https://simplewebauthn.dev) | เรียก WebAuthn API ของ browser (`navigator.credentials.create/get`) ตอนลงทะเบียน/ใช้ passkey |
+| [nginx](https://nginx.org) ผ่าน [nginx-unprivileged](https://github.com/nginx/docker-nginx-unprivileged) | เสิร์ฟไฟล์ static และ proxy `/api` ใน image production |
 | [svelte-spa-router](https://github.com/ItalyPaleAle/svelte-spa-router) | Client-side routing แบบ hash-based |
 
 ## Identity Providers / SSO
