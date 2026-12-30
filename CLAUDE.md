@@ -106,7 +106,8 @@ secret ใหม่ (`setTotpSecretPending`) และตอน admin reset 2FA
 lockout** เพราะจะทำให้คนที่แค่รู้ email ของ user SSO ยิงรหัสผิดจนล็อก 2FA ของเหยื่อได้ (ช่อง DoS เดียวกับที่
 ตั้งใจไม่เช็ค lockout กับ SSO ด้านล่าง) และ**ห้าม reset counter นี้ตอน password login สำเร็จ** (`resetFailedLogins`
 ไม่แตะ) ไม่งั้นคนที่มีรหัสผ่านแค่ login ใหม่ก็ได้โควตาเดาใหม่ — reset เฉพาะเมื่อ 2FA สำเร็จ หรือ admin reset
-password/2FA ส่วน `loadPreAuthUser()` ใน `auth.controller.js` เช็คซ้ำทุกครั้งที่ใช้ pre-auth cookie ว่า user
+password/2FA **และไม่เริ่มนับใหม่ตอนหมดเวลาล็อกด้วย** (ต่างจาก password counter ที่ `recordFailedLogin` เริ่มที่ 1 ใหม่): หลังล็อกครั้งแรก ผิดอีกครั้งเดียวล็อก
+ต่อทันที คนที่มีรหัสผ่านจึงเดาได้ราว 96 ครั้ง/วัน แทนที่จะเป็น 480 — Gemini เสนอให้ reset ทั้งคู่ ตั้งใจไม่ทำตัวนี้ ส่วน `loadPreAuthUser()` ใน `auth.controller.js` เช็คซ้ำทุกครั้งที่ใช้ pre-auth cookie ว่า user
 ยังอยู่, ไม่ถูก disable, และ 2FA ไม่ถูกล็อก (pre-auth cookie อายุ 5 นาที สถานะอาจเปลี่ยนระหว่างนั้น)
 
 `twoFaLimiter` ตั้ง `skipSuccessfulRequests: true` — นับเฉพาะครั้งที่ผิด เพราะจุดประสงค์คือจำกัดการเดา
@@ -269,13 +270,20 @@ required`, `attestationType: 'none'` และ `excludeCredentials` กันล
 revoke session ทั้งหมดของ user คนนั้นทันที (`revokeAllForUser` ใน `token.service.js`) — **เฉพาะตัวที่
 `replaced_by` มีค่าเท่านั้น** token ที่ถูก revoke เพราะ logout/เปลี่ยนรหัสผ่าน/admin แค่ตอบ 401 เฉย ๆ
 (เจอจริงตอนเขียน smoke test: ถ้านับทุก token ที่ revoke เป็น "ถูกขโมย" เครื่องเก่าที่ยัง refresh อยู่จะลาก
-session ใหม่ที่เพิ่งได้จากการเปลี่ยนรหัสผ่านให้หลุดไปด้วย) การ revoke ตอน rotate ใช้ conditional `UPDATE
-... WHERE revoked_at IS NULL` แล้วเช็ค `rowCount` — request ที่ยิงพร้อมกันด้วย token เดียวกันจะสำเร็จได้
-แค่ตัวเดียว ตัวที่แพ้ถือเป็น reuse
+session ใหม่ที่เพิ่งได้จากการเปลี่ยนรหัสผ่านให้หลุดไปด้วย) การ rotate ทำใน **transaction เดียว**
+(`withTransaction` ใน `config/db.js`): lock แถว user → lock แถว token → insert ตัวใหม่ → ตั้ง `revoked_at` + `replaced_by` —
+request ที่ยิงพร้อมกันด้วย token เดียวกันสำเร็จได้แค่ตัวเดียว ตัวที่แพ้ถือเป็น reuse **ห้าม `throw` ใน transaction ตอนเจอ reuse** เพราะ
+rollback จะยกเลิกการ revoke ทั้งหมดไปด้วย ต้องคืน outcome ให้ commit ก่อนแล้วค่อย throw ข้างนอก `revokeAllForUser` lock แถว user ตัวเดียวกัน
+refresh ที่วิ่งคู่กับการเปลี่ยนรหัสผ่านจึงแทรก token ใหม่หลุดรอดไปไม่ได้
 
 `change-password` revoke refresh token ทุกตัวของ user แล้วออก session ใหม่ให้เครื่องที่เปลี่ยน (`issueFullSession`)
 — การเปลี่ยนรหัสผ่านมักเป็นการตอบสนองต่อการสงสัยว่าบัญชีหลุด session เก่าจึงไม่ควรอยู่ต่อ (access token
 เดิมที่ออกไปแล้วยังใช้ได้จนหมดอายุ 15 นาที เพราะเป็น stateless JWT — ข้อจำกัดที่รู้อยู่แล้ว)
+
+**`must_change_password` บังคับที่ API ด้วย** — `requireAuth` ตอบ 403 `code: 'password_change_required'`
+(`PasswordChangeRequiredError`) ยกเว้น `/auth/me` กับ `/auth/change-password` ที่ใช้ `requireAuthAllowingPasswordChange` เดิมบังคับแค่
+redirect ใน UI ครั้งเดียว ถือรหัสชั่วคราวแล้วเรียก API ตรงได้เลย route ใหม่ใช้ `requireAuth` เสมอ ฝั่ง frontend `passwordCurrentGuard` พากลับไป
+`/change-password`
 
 **Frontend refresh เอง** (`api.js`): ได้ `401` → `POST /auth/refresh` หนึ่งครั้งแล้วยิง request เดิมซ้ำ — เดิมไม่มีเลย
 ผู้ใช้หลุดทุก 15 นาทีทั้งที่ refresh cookie อายุ 7 วัน (Gemini review ชี้) **เฉพาะ 401 ที่มี `code: 'session'`** — คือ
@@ -336,7 +344,9 @@ Admin แก้ role/สถานะของ**ตัวเอง**ให้ห�
 ## ความปลอดภัยอื่น ๆ ที่ implement ไว้
 
 - **Account lockout**: ผิดรหัสผ่านติดกัน `LOGIN_MAX_ATTEMPTS` ครั้ง (default 5) → lock
-  `LOGIN_LOCK_MINUTES` นาที (default 15) นับจาก `users.failed_login_attempts`/`locked_until`
+  `LOGIN_LOCK_MINUTES` นาที (default 15) นับจาก `users.failed_login_attempts`/`locked_until` — พ้นเวลาล็อกแล้วเริ่มนับ 1 ใหม่
+  (เดิม counter ค้างที่ 5 พิมพ์ผิดครั้งเดียวหลังปลดล็อกก็โดนล็อกอีก)
+- **รหัสผ่านใหม่ไม่เกิน 72 bytes (UTF-8)** ตามขีดจำกัดของ bcrypt (`schemas.js`) ส่วน `loginSchema` ยังรับถึง 128 ตัวอักษร ให้บัญชีที่ตั้งรหัสยาวไว้ก่อนยัง login ได้
 - **Admin reset password ก็ปลดล็อกด้วย** (`resetFailedLogins` ถูกเรียกใน `postResetPassword`) —
   ไม่งั้น user ที่โดนล็อกแล้ว admin ช่วยรีเซ็ตรหัสให้ ก็ยัง login ไม่ได้จนกว่าจะครบเวลา ซึ่งขัด
   กับเจตนาของฟีเจอร์ "แอดมินช่วยกู้บัญชี"
@@ -392,9 +402,9 @@ service ที่เกี่ยวข้องก่อน แล้ว control
   เพราะ v13 ไม่มี `checkDelta()` แบบเดิมที่ replay protection ใช้ ต้องย้ายเองพร้อมแก้ `twofa.service.js`) —
   ทางอัปเดต dependency ที่ไม่พึ่งโควตา Snyk; `.github/workflows/codeql.yml` + job `osv-scan`/`secret-scan` ใน `ci.yml` + `.gitleaks.toml`
 - `generalLimiter` (600 req/15 นาที ต่อ IP) ครอบ router ของ `/auth`, `/auth/passkeys`, `/admin` — limiter เฉพาะ route ซ้อนทับเข้าไป
-  (CodeQL `js/missing-rate-limiting` จับ route ที่ไม่มี limiter) **ไม่ต้องใส่ใน `sso.routes.js`**: `authRoutes` mount ที่ `/api/auth` และ
-  `router.use()` ของมันทำงานกับทุก request ใต้ `/api/auth/*` รวม `/api/auth/sso/*` อยู่แล้ว (ทดสอบแล้ว) ใส่ซ้ำจะนับสองครั้ง —
-  passkey router ที่ใส่ไว้เพื่อ CodeQL จึงถูกนับสองครั้งอยู่ (เพดานจริง ~300) ยอมรับได้
+  (CodeQL `js/missing-rate-limiting` จับ route ที่ไม่มี limiter) **ลำดับ mount ใน `app.js` สำคัญ**: `/api/auth/sso` และ `/api/auth/passkeys` ต้องมา
+  ก่อน `/api/auth` เพราะ `router.use()` ของ `authRoutes` ทำงานกับทุก request ใต้ `/api/auth/*` — router ทั้งสามใส่ `generalLimiter` ของตัวเอง ถ้าสลับลำดับ
+  จะถูกนับสองครั้ง (เดิม passkey เป็นแบบนั้น เพดานจริงเหลือ ~300)
 - `logger.js` เปลี่ยน CR/LF ใน string argument เป็นช่องว่าง (กัน log injection)
 
 ## โครงสร้างไฟล์ frontend
@@ -671,12 +681,31 @@ CI แดงทุก PR เพราะ advisory ใหม่: `vite` (critical
 Dependabot/Snyk แต่ละอันยังแดงเพราะ advisory ตัวอื่น) `deepmerge` หลุดจาก dependency tree แล้ว จึงลบ
 `frontend/osv-scanner.toml` ที่ ignore มันไว้
 
+### รอบ 10 (ตรวจตาม review รอบสองของ Gemini)
+
+| จุดที่เจอ | การแก้ |
+|---|---|
+| `must_change_password` บังคับแค่ใน UI | `requireAuth` ตอบ 403 (ดูหัวข้อ Token/Cookie) |
+| Backup code ที่พิมพ์ไม่มีขีดผ่าน `normalize` แต่ไม่ตรงกับ hash | `normalizeBackupCode` จัดเป็น `XXXX-XXXX` เสมอ |
+| รหัสผ่านเกิน 72 bytes: ส่วนที่เกินไม่มีผล รหัสที่ต่างกันเฉพาะท้ายใช้แทนกันได้ | จำกัด 72 bytes ตอนตั้ง |
+| Refresh rotation, reset 2FA, ออก backup codes, สร้าง user + identity ของ SSO เป็นหลาย statement ไม่อยู่ใน transaction | `withTransaction` |
+| Email ซ้ำ/SSO ครั้งแรกยิงพร้อมกันชน `UNIQUE` แล้วได้ 500 | `isUniqueViolation` → 409 (admin) หรือค้นใหม่หนึ่งครั้ง (SSO) |
+| Login บอกว่าบัญชีถูกปิดโดยไม่ต้องรู้รหัสผ่าน | เช็คหลังตรวจรหัสผ่าน (ข้อความบัญชี**ถูกล็อก**ยังบอกอยู่ — ดู Known gaps ใน STANDARDS.md) |
+| `GET /sso/:provider/start` ตอบ JSON 500 เมื่อ IdP ล่ม | redirect กลับหน้า login ด้วย `sso_failed`; บัญชีที่ถูกปิดได้ `account_disabled` |
+| Facebook ส่ง client secret/access token ใน URL ไม่มี timeout | POST body, `Authorization` header, 10 วินาที |
+| `email_verified` เช็คแบบ truthy (`"false"` ผ่าน), `sub` ไม่ถูกตรวจ | ต้องเป็น `true` จริง และ `sub` เป็น string ไม่ว่าง |
+| หลาย instance start พร้อมกันรัน migration ชนกัน; `SIGTERM` ตัด request ทิ้ง | advisory lock; graceful shutdown |
+| UI: `/` เป็น 404, error ถูก reload ลบทิ้ง/ซ่อนหลัง modal, หน้า verify ค้างเมื่อ pre-auth หมดอายุ | ดู `App.svelte`, `AdminUsers.svelte`, `Verify2FA.svelte` |
+
+ยืนยันกับ stack จริง: refresh พร้อมกัน 3 ตัวได้ 200/401/401 แล้ว token ของตัวที่ชนะถูก revoke ด้วย (พิสูจน์ว่าการ revoke ถูก commit), หลังพ้นล็อก password
+counter = 1 แต่ 2FA counter คงที่ 5 Audit event ใหม่: `logout`
+
 **บทเรียนที่ต้องจำ**: (1) retry ของ CSRF ต้องเฉพาะ `code: 'csrf'` ไม่ใช่ทุก 403 (2) บน Windows รัน smoke test ใน Linux container
 (3) Semgrep ใน container อาจสแกนแค่ไม่กี่ไฟล์ ให้ระบุ path แล้วดู `Targets scanned` (4) zod 4: `z.record(z.string(), z.unknown())`
 
 ## การทดสอบที่ทำไปแล้ว
 
-**Unit test (`backend/test/`, `node:test` ไม่มี dependency เพิ่ม)** — 35 test ไม่ต้องใช้ฐานข้อมูล (`test/setup.js` ตั้ง env
+**Unit test (`backend/test/`, `node:test` ไม่มี dependency เพิ่ม)** — 47 test ไม่ต้องใช้ฐานข้อมูล (`test/setup.js` ตั้ง env
 ครบก่อน import ทุกครั้ง ไม่อ่าน `backend/.env` ของเครื่อง): AES-GCM + truncated tag, backup codes, RBAC matrix, token แต่ละประเภท
 ปลอมแทนกันไม่ได้ + `alg: none`/HS512 ถูกปฏิเสธ, CSRF origin guard + double-submit, error handler tag `code: 'csrf'`, log injection,
 schema (รวม zod 4 `z.record`) ส่วนที่แตะ DB (TOTP replay, refresh rotation, SSO linking) ยังทดสอบผ่าน smoke test เท่านั้น

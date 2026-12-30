@@ -15,8 +15,12 @@ function randomCode() {
   return code;
 }
 
+// The hash covers the code as displayed, dash included, so whatever the user
+// types (lower case, spaces, no dash) is brought back to XXXX-XXXX first.
 export function normalizeBackupCode(code) {
-  return code.trim().toUpperCase().replace(/\s+/g, '');
+  const compact = code.toUpperCase().replace(/[\s-]/g, '');
+  if (compact.length !== GROUP_LENGTH * 2) return compact;
+  return `${compact.slice(0, GROUP_LENGTH)}-${compact.slice(GROUP_LENGTH)}`;
 }
 
 // Backup codes are single-use recovery credentials, so - like passwords - only

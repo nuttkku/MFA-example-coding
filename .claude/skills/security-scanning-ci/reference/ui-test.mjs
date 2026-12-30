@@ -29,11 +29,11 @@ const page = await browser.newPage();
 
 // 401 (/auth/me before login, rejected passkeys), 404 (/favicon.ico), 400
 // (deliberately wrong codes below) and 403 (passkey sign-in to a disabled
-// account) are expected; anything else in the console is a failure.
+// account) are expected, as is 409 (an admin demoting themselves); anything else in the console is a failure.
 const unexpectedErrors = [];
 page.on('pageerror', (err) => unexpectedErrors.push(`pageerror: ${err.message}`));
 page.on('console', (msg) => {
-  if (msg.type() === 'error' && !/status of (400|401|403|404)/.test(msg.text())) {
+  if (msg.type() === 'error' && !/status of (400|401|403|404|409)/.test(msg.text())) {
     unexpectedErrors.push(`console: ${msg.text()}`);
   }
 });
@@ -91,6 +91,9 @@ async function completeSetup() {
 
 async function changePassword(current, next) {
   await expectRoute('#/change-password', 'forced password change');
+  await page.goto(`${BASE_URL}/#/profile`);
+  await expectRoute('#/change-password', 'other pages lead back to the forced password change');
+  await check(page.waitForSelector('.subtitle:has-text("temporary password")'), 'forced change is explained');
   await page.fill('#current', current);
   await page.fill('#new', next);
   await page.fill('#confirm', next);
@@ -99,8 +102,13 @@ async function changePassword(current, next) {
 }
 
 console.log('--- guards and SSO error banner ---');
+await page.goto(`${BASE_URL}/`);
+await expectRoute('#/login', 'root URL sends an anonymous user to /login, not a 404');
 await page.goto(`${BASE_URL}/#/dashboard`);
 await expectRoute('#/login', 'anonymous user is sent to /login');
+await page.goto(`${BASE_URL}/#/2fa/verify`);
+await expectRoute('#/login', 'verify page without a login in progress goes back to /login');
+await check(page.waitForSelector('.alert-error:has-text("session expired")'), 'and says the session expired');
 // A real SSO callback arrives as a full page load from the IdP, not a hash change.
 await page.goto('about:blank');
 await page.goto(`${BASE_URL}/#/login?error=sso_denied`);
@@ -115,6 +123,9 @@ await expectRoute('#/2fa/setup', 'password login is forced into 2FA setup');
 const adminSecret = await completeSetup();
 await changePassword(ADMIN_PASSWORD, ADMIN_NEW_PASSWORD);
 await check(page.waitForSelector('h1:has-text("Welcome")'), 'dashboard greets the user');
+await page.goto('about:blank');
+await page.goto(`${BASE_URL}/`);
+await expectRoute('#/dashboard', 'root URL sends a signed-in user to the dashboard');
 
 console.log('--- admin: expired access token is renewed from the refresh cookie ---');
 // Dropping the 15-minute access cookie is what the browser does once it expires;
@@ -172,6 +183,28 @@ await page.click('button:has-text("New user")');
 await page.keyboard.press('Escape');
 if ((await page.locator('.modal').count()) !== 0) await fail('Escape did not close the modal');
 pass('Escape closes the modal');
+
+const ownRole = page.locator('tr', { has: page.locator('td', { hasText: ADMIN_EMAIL }) }).locator('select');
+await ownRole.selectOption('user');
+await check(
+  page.waitForSelector('.alert-error:has-text("cannot remove your own admin access")'),
+  'demoting yourself is refused with a visible message',
+);
+// The message has to survive the table reload that follows it.
+await ownRole.waitFor();
+if ((await page.locator('.alert-error').count()) !== 1) await fail('error message disappeared after the reload');
+if ((await ownRole.inputValue()) !== 'admin') await fail('role select was not put back to admin');
+pass('message stays and the role select is restored');
+
+await page.click('button:has-text("New user")');
+await page.fill('#new-email', ADMIN_EMAIL);
+await page.fill('#new-name', 'Duplicate');
+await page.click('button:has-text("Create user")');
+await check(
+  page.waitForSelector('.modal .alert-error:has-text("already exists")'),
+  'create error shown inside the modal',
+);
+await page.keyboard.press('Escape');
 
 await page.click('button:has-text("New user")');
 await page.fill('#new-email', NEW_USER_EMAIL);

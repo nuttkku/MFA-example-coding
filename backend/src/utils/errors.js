@@ -30,6 +30,15 @@ export class ForbiddenError extends AppError {
   }
 }
 
+// The account still holds a temporary password. Tagged so a client can tell it
+// apart from an RBAC 403 and send the user to the change-password page.
+export class PasswordChangeRequiredError extends ForbiddenError {
+  constructor(message = 'You must change your password before continuing') {
+    super(message);
+    this.code = 'password_change_required';
+  }
+}
+
 export class NotFoundError extends AppError {
   constructor(message = 'Not found') {
     super(404, message);
@@ -46,4 +55,10 @@ export class ConflictError extends AppError {
   constructor(message = 'Conflict') {
     super(409, message);
   }
+}
+
+// Postgres unique_violation: two requests passed the same "does it exist?" check
+// at once and the constraint caught the second one.
+export function isUniqueViolation(err) {
+  return err?.code === '23505';
 }

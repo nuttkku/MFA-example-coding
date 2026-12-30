@@ -15,6 +15,7 @@ Sections checked against the published texts on 2026-12-30.
 |---|---|---|
 | Passwords stored as salted bcrypt hashes, cost 10 | [OWASP Password Storage][owasp-pw] (bcrypt: work factor 10 or more), [Provos & Mazières 1999][bcrypt] | [password.js](../backend/src/utils/password.js) |
 | Minimum length 10 (at least 8 when the password is only used with MFA) | [NIST SP 800-63B-4][nist-63b] §3.1.1.2 | [schemas.js](../backend/src/validators/schemas.js) |
+| New passwords limited to 72 UTF-8 bytes, bcrypt's input limit | [OWASP Password Storage][owasp-pw], "Input Limits of bcrypt" | [schemas.js](../backend/src/validators/schemas.js) |
 | Same message and same bcrypt cost for an unknown email and a wrong password | [OWASP Authentication][owasp-auth], "Authentication Responses" | [auth.controller.js](../backend/src/controllers/auth.controller.js) `login` |
 | Per-account lockout and per-IP rate limit | [NIST SP 800-63B-4][nist-63b] §3.2.2, [OWASP Authentication][owasp-auth] "Account Lockout" | [user.service.js](../backend/src/services/user.service.js), [rateLimit.middleware.js](../backend/src/middleware/rateLimit.middleware.js) |
 | Rate-limited requests answered with `429` | [RFC 6585][rfc6585] §4 | [rateLimit.middleware.js](../backend/src/middleware/rateLimit.middleware.js) |
@@ -81,10 +82,9 @@ These are differences between the code and the documents cited above.
 |---|---|---|
 | Password composition rule<br/>บังคับมีตัวอักษรและตัวเลข | NIST SP 800-63B-4 §3.1.1.2: verifiers SHALL NOT impose composition rules | Requires a letter and a digit |
 | No password blocklist<br/>ไม่ตรวจรหัสผ่านที่หลุด/ใช้บ่อย | NIST SP 800-63B-4 §3.1.1.2: SHALL compare new passwords with a blocklist | Not implemented |
-| bcrypt input limit<br/>รหัสผ่านยาวเกิน 72 bytes ถูกตัด | OWASP Password Storage: enforce a 72-byte maximum | Accepts up to 128 characters; bytes after the 72nd are ignored |
 | Failed-attempt ceiling<br/>ไม่มีเพดานรวมของการเดาผิด | NIST SP 800-63B-4 §3.2.2: no more than 100 consecutive failures, then disable the authenticator | Temporary lock only |
 | Session lifetime<br/>อายุ session ยาวกว่าที่แนะนำ | NIST SP 800-63B-4, AAL2 reauthentication: SHOULD be at most 24 h overall and 1 h inactive | Refresh token lasts 7 days, renewed on each use |
-| Locked/disabled accounts are distinguishable<br/>ข้อความบอกว่าบัญชีถูกล็อก/ปิด | OWASP Authentication: same generic error even when locked or disabled | Login answers with a specific message, which reveals that the email exists |
+| Locked accounts are distinguishable<br/>ข้อความบอกว่าบัญชีถูกล็อก | OWASP Authentication: same generic error even when locked or disabled | A locked account gets a specific message, which reveals that the email exists. A disabled one is reported only after the correct password |
 | CSRF token not tied to the session<br/>CSRF token ไม่ผูกกับ session | OWASP CSRF Prevention: always bind the token to session data | One token space for all sessions; the `Origin` check is the compensating control |
 | JWT key length not enforced<br/>ไม่บังคับความยาว key ขั้นต่ำ | RFC 7518 §3.2: HS256 keys MUST be at least 256 bits | `generate-secrets.sh` creates 512-bit keys, but `env.js` accepts any 16 characters |
 | `401` without `WWW-Authenticate` | RFC 9110 §15.5.2: MUST send the header | Not sent (login uses cookies, not an HTTP authentication scheme) |

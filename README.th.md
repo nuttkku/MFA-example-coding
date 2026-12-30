@@ -256,8 +256,8 @@ sequenceDiagram
 
 ตอนตั้ง 2FA สำเร็จ (หรือกด "regenerate" ในหน้า Profile ซึ่งต้องใส่โค้ด TOTP ปัจจุบันยืนยันก่อน) ระบบจะสุ่ม backup code 10 ชุด รูปแบบ
 `XXXX-XXXX` แสดงให้ผู้ใช้เห็น **ครั้งเดียว** แล้วเก็บแค่ bcrypt hash ไว้ในตาราง `backup_codes` — ใช้แทน
-โค้ด TOTP ได้ตอน verify (ระบบเดา format จาก `XXXX-XXXX` เทียบกับ 6 หลักตัวเลข) แต่ละโค้ดใช้ได้ครั้งเดียว
-(ต้องพิมพ์ขีดกลางด้วย) แล้วจะถูก mark `used_at` ทันที (ด้วย conditional `UPDATE ... WHERE used_at IS NULL` เพื่อให้ request
+โค้ด TOTP ได้ตอน verify (ตัวเลข 6 หลักคือ TOTP นอกนั้นถือเป็น backup code) แต่ละโค้ดใช้ได้ครั้งเดียว
+(พิมพ์ขีดกลางหรือไม่ก็ได้) แล้วจะถูก mark `used_at` ทันที (ด้วย conditional `UPDATE ... WHERE used_at IS NULL` เพื่อให้ request
 ที่ยิงพร้อมกันด้วยโค้ดเดียวกันสำเร็จได้แค่ request เดียว)
 
 ## 🗝 Passkey (WebAuthn / FIDO2)
@@ -571,6 +571,11 @@ Frontend เรียก `/api/auth/refresh` ให้เอง: request ไห�
 **เปลี่ยนรหัสผ่านแล้ว session อื่นทั้งหมดของบัญชีนั้นถูก revoke** (refresh token ทุกเครื่อง) แล้วออก session
 ใหม่ให้เครื่องที่เปลี่ยนรหัสเท่านั้น
 
+**รหัสผ่านชั่วคราวใช้ได้แค่ตั้งรหัสใหม่** — ระหว่างที่ `must_change_password` ยังเป็นจริง (admin login ครั้งแรก หรือบัญชีที่
+admin สร้าง/รีเซ็ตให้) ทุก API ยกเว้น `/auth/me` และ `/auth/change-password` ตอบ `403` พร้อม
+`code: "password_change_required"` และหน้าเว็บจะพากลับไปหน้าเปลี่ยนรหัสผ่านเสมอ รหัสผ่านใหม่ต้องยาวอย่างน้อย 10 ตัวอักษรและไม่เกิน
+72 bytes (UTF-8, ภาษาไทยตัวละ 3 bytes) เพราะ bcrypt ไม่สนใจส่วนที่เกิน
+
 ### CSRF protection
 
 Cookie ทุกตัวเป็น `SameSite=Lax` อยู่แล้ว แต่ยังมีชั้นเสริมสำหรับ request ที่เปลี่ยนสถานะ (POST/PATCH/DELETE):
@@ -687,9 +692,9 @@ CI/CD อยู่ใน [CI-CD.md](CI-CD.md)
 | POST | `/2fa/setup/confirm` | pre-auth (stage `setup`) | ยืนยันโค้ดแรก → enable 2FA + ออก session + คืน backup codes |
 | POST | `/2fa/verify` | pre-auth (stage `verify`) | ตรวจโค้ด TOTP/backup code → ออก session |
 | POST | `/refresh` | refresh cookie | ขอ access token ใหม่ (rotate refresh token) |
-| POST | `/logout` | ❌ (ใช้ refresh cookie ถ้ามี) | revoke refresh token, ลบ session cookie |
+| POST | `/logout` | ❌ (ใช้ refresh cookie ถ้ามี) | revoke refresh token, ลบ cookie ของการ login ทั้งหมด และบันทึกลง audit log |
 | GET | `/me` | ✅ | ข้อมูลผู้ใช้ปัจจุบัน |
-| POST | `/change-password` | ✅ | เปลี่ยนรหัสผ่าน (ต้องยืนยันรหัสเดิม) — revoke session อื่นทั้งหมด แล้วออก session ใหม่ให้เครื่องนี้ |
+| POST | `/change-password` | ✅ | เปลี่ยนรหัสผ่าน (ต้องยืนยันรหัสเดิม) — revoke session อื่นทั้งหมด แล้วออก session ใหม่ให้เครื่องนี้ ใช้ได้แม้ยังเป็นรหัสผ่านชั่วคราว |
 | POST | `/2fa/backup-codes/regenerate` | ✅ + โค้ด TOTP | สร้าง backup codes ชุดใหม่ (ชุดเดิมใช้ไม่ได้อีก) — ต้องส่ง `{ code }` เป็นโค้ด TOTP ปัจจุบัน (step-up) |
 
 ### Passkey (`/api/auth/passkeys`)

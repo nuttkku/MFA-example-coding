@@ -22,6 +22,8 @@ import {
   revokeRefreshCookie,
   revokeAllForUser,
   clearSessionCookies,
+  clearPreAuthCookie,
+  clearWebauthnChallengeCookie,
 } from '../services/token.service.js';
 import {
   generateTotpSecret,
@@ -55,10 +57,6 @@ export const login = asyncHandler(async (req, res) => {
     throw new ForbiddenError('Account temporarily locked due to repeated failed attempts. Please try again later.');
   }
 
-  if (user.status === 'disabled') {
-    throw new ForbiddenError('This account has been disabled. Contact an administrator.');
-  }
-
   if (!passwordValid) {
     await recordFailedLogin(user.id, {
       maxAttempts: env.LOGIN_MAX_ATTEMPTS,
@@ -66,6 +64,12 @@ export const login = asyncHandler(async (req, res) => {
     });
     await recordEvent({ userId: user.id, eventType: 'login_failed', ipAddress: req.ip });
     throw invalidCredentials();
+  }
+
+  // Only after the password was right: telling anyone who types this email that
+  // the account is disabled would confirm that it exists.
+  if (user.status === 'disabled') {
+    throw new ForbiddenError('This account has been disabled. Contact an administrator.');
   }
 
   await resetFailedLogins(user.id);
@@ -176,22 +180,18 @@ export const verifyTwoFactor = asyncHandler(async (req, res) => {
 });
 
 export const refresh = asyncHandler(async (req, res) => {
-  const userId = await rotateRefreshCookie(req, res);
-  const user = await findById(userId);
-  // requireAuth already rejects disabled accounts per request, but don't keep
-  // minting fresh tokens for an account that is gone or disabled either.
-  if (!user || user.status === 'disabled') {
-    if (user) await revokeAllForUser(user.id);
-    clearSessionCookies(res);
-    throw new UnauthorizedError('Session expired, please log in again');
-  }
+  const user = await rotateRefreshCookie(req, res);
   issueAccessCookie(res, user);
   res.json({ ok: true });
 });
 
 export const logout = asyncHandler(async (req, res) => {
-  await revokeRefreshCookie(req);
+  const userId = await revokeRefreshCookie(req);
   clearSessionCookies(res);
+  // Half-finished logins too, so nothing from this browser can be resumed.
+  clearPreAuthCookie(res);
+  clearWebauthnChallengeCookie(res);
+  if (userId) await recordEvent({ userId, eventType: 'logout', ipAddress: req.ip });
   res.json({ ok: true });
 });
 

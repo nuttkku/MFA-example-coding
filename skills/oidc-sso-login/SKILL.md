@@ -32,8 +32,14 @@ returns a full session directly, so 2FA cannot be bypassed.
   2. IdP email **verified** and equals an existing user -> link to that user.
   3. Email matches but **not verified** -> do not link (account takeover) *and* do not reuse the email for the
      new user (UNIQUE violation) -> use placeholder `<provider>.<id>@sso.local`.
-  4. Otherwise create a new `user` (no password: `password_hash` nullable).
-- **Disabled accounts must be blocked on SSO too** (check `status` in the callback before issuing pre-auth).
+  4. Otherwise create a new `user` (no password: `password_hash` nullable) **and its identity in one transaction**.
+     Two simultaneous first logins hit a unique constraint (23505): look up once more and use the winner's row.
+- **Disabled accounts must be blocked on SSO too** (check `status` in the callback before issuing pre-auth);
+  redirect with their own error code (`account_disabled`). `/start` also needs a try/catch: with the IdP down,
+  discovery throws and the browser would show raw JSON instead of the login page.
+- Treat provider data as untrusted: `sub` must be a non-empty string, `email_verified` must be exactly `true`
+  (some IdPs send the string `"false"`, which is truthy). Look providers up with `Object.hasOwn`.
+- Keep the Facebook client secret and access token out of URLs (POST body, `Authorization` header), set a timeout.
 - Do **not** apply password-lockout to SSO: anyone who knows the victim's email could lock them out of SSO.
 - Log only a sanitised `error` query param (`[\w.-]`, <= 64 chars) - raw values allow log injection.
 

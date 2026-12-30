@@ -32,7 +32,13 @@
 <div class="page page-narrow">
   <div class="card">
     <h1>Change your password</h1>
-    <p class="subtitle">This account was issued a temporary password and must set a new one before continuing.</p>
+    <p class="subtitle">
+      {#if $authStore.user?.mustChangePassword}
+        This account was issued a temporary password and must set a new one before continuing.
+      {:else}
+        Changing your password signs you out on every other device.
+      {/if}
+    </p>
 
     {#if error}
       <div class="alert alert-error">{error}</div>
@@ -46,7 +52,7 @@
       <div class="field">
         <label for="new">New password</label>
         <input id="new" type="password" bind:value={newPassword} required autocomplete="new-password" />
-        <p class="hint">At least 10 characters, with a letter and a number.</p>
+        <p class="hint">10 to 72 characters, with a letter and a number.</p>
       </div>
       <div class="field">
         <label for="confirm">Confirm new password</label>

@@ -12,11 +12,12 @@
   let passkeyAvailable = $state(false);
 
   onMount(async () => {
-    if (!passkeysSupported()) return;
     try {
-      passkeyAvailable = (await api.passkeys.twoFactorMethods()).passkey;
-    } catch {
-      passkeyAvailable = false;
+      const { passkey } = await api.passkeys.twoFactorMethods();
+      passkeyAvailable = passkey && passkeysSupported();
+    } catch (err) {
+      // No (or an expired) pre-auth cookie: no code can succeed from here.
+      if (err instanceof ApiError && err.status === 401) push('/login?error=session_expired');
     }
   });
 

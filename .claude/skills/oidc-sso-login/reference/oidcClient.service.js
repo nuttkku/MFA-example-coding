@@ -84,6 +84,11 @@ export async function completeLogin(provider, req, statePayload) {
   });
 
   const idClaims = tokens.claims() ?? {};
+  // `sub` is the key the local account is linked by - String(undefined) would
+  // map every such login to one shared "undefined" identity.
+  if (typeof idClaims.sub !== 'string' || idClaims.sub === '') {
+    throw new Error(`${provider.id} returned an ID token without a subject`);
+  }
 
   let userinfo = {};
   try {
@@ -95,9 +100,12 @@ export async function completeLogin(provider, req, statePayload) {
   const merged = { ...idClaims, ...userinfo };
 
   return {
-    providerUserId: String(merged.sub),
+    providerUserId: idClaims.sub,
     email: merged.email ?? null,
-    emailVerified: Boolean(merged.email_verified),
+    // The claim is a JSON boolean (OpenID Connect Core s.5.1). Boolean("false") is
+    // true, so anything but a real `true` counts as unverified - a verified
+    // email is what allows linking to an existing account.
+    emailVerified: merged.email_verified === true,
     name: merged.name ?? merged.preferred_username ?? null,
   };
 }

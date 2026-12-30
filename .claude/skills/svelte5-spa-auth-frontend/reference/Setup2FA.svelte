@@ -1,6 +1,6 @@
 <script>
   import { preventDefault } from '../lib/events.js';
-  import { onMount } from 'svelte';
+  import { onMount, onDestroy } from 'svelte';
   import { push } from 'svelte-spa-router';
   import { api, ApiError } from '../lib/api.js';
   import { authStore } from '../lib/stores/auth.js';
@@ -13,6 +13,9 @@
   let loading = $state(true);
   let submitting = $state(false);
 
+  let redirectTimer;
+  onDestroy(() => clearTimeout(redirectTimer));
+
   onMount(async () => {
     try {
       const result = await api.setupTwoFactor();
@@ -21,7 +24,7 @@
     } catch (err) {
       error = err instanceof ApiError ? err.message : 'Could not start 2FA setup.';
       if (err instanceof ApiError && err.status === 401) {
-        setTimeout(() => push('/login'), 1500);
+        redirectTimer = setTimeout(() => push('/login'), 1500);
       }
     } finally {
       loading = false;
@@ -62,7 +65,7 @@
 
     {#if loading}
       <p>Generating your secret…</p>
-    {:else}
+    {:else if qrCodeDataUrl}
       <div class="stack" style="align-items:center; margin-bottom:1.25rem;">
         <img src={qrCodeDataUrl} alt="Scan this QR code with your authenticator app" width="200" height="200" />
       </div>

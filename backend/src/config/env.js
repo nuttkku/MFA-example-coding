@@ -39,7 +39,12 @@ const schema = z.object({
     .string()
     .default('false')
     .transform((v) => v === 'true'),
-  FRONTEND_ORIGIN: z.string().default('http://localhost:5173'),
+  // Compared with the browser's Origin header, which never ends in a slash.
+  FRONTEND_ORIGIN: z
+    .string()
+    .url()
+    .default('http://localhost:5173')
+    .transform((v) => (v.endsWith('/') ? v.slice(0, -1) : v)),
 
   // Passkeys (WebAuthn). The RP ID is the domain a passkey is bound to (a
   // registrable suffix of the page's host, no scheme/port); ORIGIN is the exact
