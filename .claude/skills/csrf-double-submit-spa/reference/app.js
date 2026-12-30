@@ -44,9 +44,11 @@ app.use(morgan(env.NODE_ENV === 'development' ? 'dev' : 'combined'));
 
 app.get('/api/health', (req, res) => res.json({ status: 'ok' }));
 
-app.use('/api/auth', authRoutes);
+// The more specific prefixes come first: authRoutes applies generalLimiter to
+// everything under /api/auth, so mounted first it would count these twice.
 app.use('/api/auth/sso', ssoRoutes);
 app.use('/api/auth/passkeys', passkeyRoutes);
+app.use('/api/auth', authRoutes);
 app.use('/api/admin', adminRoutes);
 
 app.use(notFoundHandler);

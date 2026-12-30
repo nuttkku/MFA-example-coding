@@ -1,9 +1,15 @@
 import { z } from 'zod';
 
+// bcrypt ignores everything after the 72nd byte, so a longer password would be
+// accepted with any ending. Bytes, not characters: one Thai letter is 3 bytes.
+// Only for passwords being set - login still accepts longer input, or accounts
+// that already have such a password could no longer sign in.
+const BCRYPT_MAX_BYTES = 72;
+
 const password = z
   .string()
   .min(10, 'Password must be at least 10 characters')
-  .max(128, 'Password must be at most 128 characters')
+  .refine((v) => Buffer.byteLength(v, 'utf8') <= BCRYPT_MAX_BYTES, 'Password must be at most 72 bytes long')
   .regex(/[A-Za-z]/, 'Password must contain a letter')
   .regex(/[0-9]/, 'Password must contain a number');
 
@@ -13,7 +19,7 @@ export const loginSchema = z.object({
 });
 
 export const twoFaCodeSchema = z.object({
-  code: z.string().min(6).max(9),
+  code: z.string().max(64).trim().min(6).max(9),
 });
 
 export const changePasswordSchema = z.object({
@@ -22,8 +28,8 @@ export const changePasswordSchema = z.object({
 });
 
 export const createUserSchema = z.object({
-  email: z.string().email(),
-  fullName: z.string().min(1).max(255),
+  email: z.string().email().max(255),
+  fullName: z.string().trim().min(1).max(255),
   role: z.enum(['admin', 'manager', 'user']),
   temporaryPassword: password,
 });
@@ -31,10 +37,12 @@ export const createUserSchema = z.object({
 export const uuidSchema = z.string().uuid();
 export const userIdParamSchema = uuidSchema;
 
-export const updateUserSchema = z.object({
-  role: z.enum(['admin', 'manager', 'user']).optional(),
-  status: z.enum(['active', 'disabled']).optional(),
-});
+export const updateUserSchema = z
+  .object({
+    role: z.enum(['admin', 'manager', 'user']).optional(),
+    status: z.enum(['active', 'disabled']).optional(),
+  })
+  .refine((v) => v.role !== undefined || v.status !== undefined, 'Provide a role or a status to change');
 
 export const resetPasswordSchema = z.object({
   temporaryPassword: password,

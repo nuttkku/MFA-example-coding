@@ -31,16 +31,20 @@ cases, which is what makes "no bypass" provable.
    IP rate-limits alone are not enough (attacker spreads guesses across IPs). Do **not** share the counter with
    password lockout (lets anyone who knows an email lock a victim's 2FA) and do **not** reset it on password
    login success (otherwise the password holder gets fresh guesses by re-logging-in). Reset only on 2FA
-   success or admin reset.
+   success or admin reset - **not when the lock expires either**: after the first lock one more wrong code locks
+   again (~96 guesses a day instead of ~480). The *password* counter is the opposite: restart it at 1 once its
+   lock has expired, or a single typo re-locks a legitimate user forever.
 3. **Re-load the user on every pre-auth request** (`loadPreAuthUser`): the cookie lives 5 minutes, during which
-   the user may be disabled, deleted, or 2FA-locked.
+   the user may be disabled, deleted, or 2FA-locked. At the password step, say "disabled" only **after** the
+   password was correct, otherwise the message confirms that the email exists.
 4. **Generate 20-byte (160-bit) secrets** (`authenticator.generateSecret(20)`, RFC 4226 s.4): otplib 12 defaults to
    10 bytes, which otplib 13 rejects. Old shorter secrets keep verifying.
 5. **Store TOTP secrets with AES-256-GCM** (must be decryptable), pin `authTagLength: 16` on both cipher and
    decipher and check the tag length before `setAuthTag` (Semgrep `gcm-no-tag-length`). The key
    (`TOTP_ENCRYPTION_KEY`, 32 bytes hex) comes from env with **no default**.
 6. **Backup codes are bcrypt-hashed**, shown once, single-use via conditional `UPDATE ... WHERE used_at IS NULL`
-   + `rowCount === 1` (two concurrent requests must not both win). Alphabet excludes 0/O/1/I/L.
+   + `rowCount === 1` (two concurrent requests must not both win). Alphabet excludes 0/O/1/I/L. Normalise input
+   (case, spaces, missing dash) to the exact form that was hashed. Replace the set of codes in one transaction.
 7. **Admin can only *reset* 2FA, never disable it**: reset clears secret + `totp_enabled`, so the user's next
    login falls back to `setup`.
 8. **Step-up for regenerating backup codes**: require a fresh TOTP code (not a backup code) - otherwise a stolen

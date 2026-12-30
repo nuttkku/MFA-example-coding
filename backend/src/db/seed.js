@@ -1,3 +1,4 @@
+import { pathToFileURL } from 'node:url';
 import { pool } from '../config/db.js';
 import { env, isProduction } from '../config/env.js';
 import { hashSecret } from '../utils/password.js';
@@ -58,7 +59,7 @@ export async function seedTestUser() {
   logger.info(`Test user account ready: ${env.TEST_USER_EMAIL} (2FA setup required on first login)`);
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   Promise.resolve()
     .then(() => seedAdmin())
     .then(() => seedTestUser())

@@ -98,6 +98,11 @@ WRONG=$(curl -s -b admin_cookies.txt -H "Content-Type: application/json"   -d '{
 [ -z "$(echo "$WRONG" | json_get code)" ] || fail "wrong current password must not be tagged code=session: $WRONG"
 pass "wrong current password is a plain 401 (not a session-expired 401)"
 
+PENDING=$(curl -s -w '\n%{http_code}' -b admin_cookies.txt "$BASE_URL/api/admin/users")
+[ "$(echo "$PENDING" | tail -n 1)" = "403" ] || fail "expected 403 before the forced password change, got: $PENDING"
+[ "$(echo "$PENDING" | head -n 1 | json_get code)" = "password_change_required" ] || fail "403 must be tagged password_change_required: $PENDING"
+pass "a temporary password cannot be used to call the API (403 password_change_required)"
+
 NEW_PASSWORD="SmokeTestPass123"
 cp admin_cookies.txt admin_other_device.txt
 curl -s -b admin_cookies.txt -c admin_cookies.txt -H "Content-Type: application/json" \
@@ -141,7 +146,8 @@ pass "backup code completes 2FA"
 admin_login
 [ "$(verify_code "$BACKUP_CODE_1")" != "complete" ] || fail "backup code was accepted a second time"
 pass "used backup code is rejected the second time"
-[ "$(verify_code "$BACKUP_CODE_2")" = "complete" ] || fail "login with the second backup code failed"
+[ "$(verify_code "${BACKUP_CODE_2//-/}")" = "complete" ] || fail "backup code typed without its dash was rejected"
+pass "backup code works without the dash"
 
 echo "--- backup-code regeneration requires a fresh TOTP code (step-up) ---"
 regenerate_codes() {
@@ -185,11 +191,24 @@ STATUS=$(curl -s -o /dev/null -w '%{http_code}' -H "Content-Type: application/js
 [ "$STATUS" = "401" ] || fail "expected 401 verifying a passkey with no challenge cookie, got $STATUS"
 pass "passkey verify without a started ceremony is rejected"
 
-echo "--- RBAC: admin creates a plain user, plain user is denied admin routes ---"
-TEST_EMAIL="smoketest-$(date +%s 2>/dev/null || echo static)@example.com"
-CREATE=$(curl -s -b admin_cookies.txt -c admin_cookies.txt -H "Content-Type: application/json" \
-  -d "{\"email\":\"$TEST_EMAIL\",\"fullName\":\"Smoke Test\",\"role\":\"user\",\"temporaryPassword\":\"TempPass123\"}" \
-  "$BASE_URL/api/admin/users")
+echo "--- RBAC: admin creates users, each role gets only its own admin routes ---"
+STAMP=$(date +%s 2>/dev/null || echo static)
+TEST_EMAIL="smoketest-$STAMP@example.com"
+MANAGER_EMAIL="smoketest-manager-$STAMP@example.com"
+USER_PASSWORD="SmokeUserPass123"
+create_user() { # email role
+  curl -s -b admin_cookies.txt -H "Content-Type: application/json" \
+    -d "{\"email\":\"$1\",\"fullName\":\"Smoke Test\",\"role\":\"$2\",\"temporaryPassword\":\"TempPass123\"}" \
+    "$BASE_URL/api/admin/users"
+}
+# Without this step every admin route answers 403 for the pending password, which
+# would make the RBAC checks below pass for the wrong reason.
+replace_temp_password() { # cookie jar
+  curl -s -b "$1" -c "$1" -H "Content-Type: application/json" \
+    -d "{\"currentPassword\":\"TempPass123\",\"newPassword\":\"$USER_PASSWORD\"}" \
+    "$BASE_URL/api/auth/change-password" | json_get ok | grep -q true || fail "change-password failed ($1)"
+}
+CREATE=$(create_user "$TEST_EMAIL" user)
 [ "$(echo "$CREATE" | json_get user.email)" = "$TEST_EMAIL" ] || fail "admin user creation failed: $CREATE"
 pass "admin created a new user"
 
@@ -204,10 +223,28 @@ curl -s -b user_cookies.txt -c user_cookies.txt -H "Content-Type: application/js
   -d "{\"code\":\"$USER_CODE\"}" "$BASE_URL/api/auth/2fa/setup/confirm" | json_get stage | grep -q complete \
   || fail "new user 2FA setup confirm failed"
 pass "new plain user completed forced 2FA setup"
+replace_temp_password user_cookies.txt
 
 STATUS=$(curl -s -o /dev/null -w '%{http_code}' -b user_cookies.txt "$BASE_URL/api/admin/users")
 [ "$STATUS" = "403" ] || fail "expected 403 for plain user on /api/admin/users, got $STATUS"
 pass "RBAC denies plain user access to admin routes (403)"
+
+create_user "$MANAGER_EMAIL" manager | json_get user.role | grep -q manager || fail "manager creation failed"
+curl -s -c manager_cookies.txt -H "Content-Type: application/json" \
+  -d "{\"email\":\"$MANAGER_EMAIL\",\"password\":\"TempPass123\"}" "$BASE_URL/api/auth/login" > /dev/null
+MANAGER_SECRET=$(curl -s -b manager_cookies.txt -c manager_cookies.txt -X POST "$BASE_URL/api/auth/2fa/setup" | json_get secret)
+curl -s -b manager_cookies.txt -c manager_cookies.txt -H "Content-Type: application/json" \
+  -d "{\"code\":\"$(totp_code "$MANAGER_SECRET")\"}" "$BASE_URL/api/auth/2fa/setup/confirm" | json_get stage | grep -q complete \
+  || fail "manager 2FA setup failed"
+replace_temp_password manager_cookies.txt
+STATUS=$(curl -s -o /dev/null -w '%{http_code}' -b manager_cookies.txt "$BASE_URL/api/admin/users")
+[ "$STATUS" = "200" ] || fail "expected 200 for a manager listing users, got $STATUS"
+STATUS=$(curl -s -o /dev/null -w '%{http_code}' -b manager_cookies.txt -H "Content-Type: application/json" \
+  -d '{"email":"x@example.com","fullName":"X","role":"user","temporaryPassword":"TempPass123"}' "$BASE_URL/api/admin/users")
+[ "$STATUS" = "403" ] || fail "expected 403 for a manager creating a user, got $STATUS"
+STATUS=$(curl -s -o /dev/null -w '%{http_code}' -b manager_cookies.txt "$BASE_URL/api/admin/audit-logs")
+[ "$STATUS" = "403" ] || fail "expected 403 for a manager reading the audit log, got $STATUS"
+pass "manager can list users but not create them or read the audit log"
 
 echo "--- logout invalidates session ---"
 curl -s -b user_cookies.txt -c user_cookies.txt -X POST "$BASE_URL/api/auth/logout" | json_get ok | grep -q true \
@@ -221,7 +258,7 @@ pass "logout invalidates the session (401 tagged code=session)"
 echo "--- per-account 2FA lockout ---"
 rm -f user_cookies.txt
 curl -s -c user_cookies.txt -H "Content-Type: application/json" \
-  -d "{\"email\":\"$TEST_EMAIL\",\"password\":\"TempPass123\"}" "$BASE_URL/api/auth/login" \
+  -d "{\"email\":\"$TEST_EMAIL\",\"password\":\"$USER_PASSWORD\"}" "$BASE_URL/api/auth/login" \
   | json_get stage | grep -q verify_required || fail "expected verify_required for the plain user"
 METHODS=$(curl -s -b user_cookies.txt "$BASE_URL/api/auth/passkeys/2fa/methods")
 [ "$(echo "$METHODS" | json_get passkey)" = "false" ] || fail "user without passkeys should not be offered one: $METHODS"

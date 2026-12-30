@@ -20,10 +20,14 @@ export function encryptSecret(plainText) {
 }
 
 export function decryptSecret(payload) {
-  const [ivB64, authTagB64, ciphertextB64] = payload.split('.');
+  const parts = payload.split('.');
+  if (parts.length !== 3) throw new Error('Malformed encrypted payload');
+  const [ivB64, authTagB64, ciphertextB64] = parts;
   const iv = Buffer.from(ivB64, 'base64');
   const authTag = Buffer.from(authTagB64, 'base64');
   const ciphertext = Buffer.from(ciphertextB64, 'base64');
+
+  if (iv.length !== IV_LENGTH) throw new Error('Invalid IV length');
 
   // Pinning authTagLength defends against a truncated-tag forgery attack: without
   // it, an attacker who could influence the stored tag could supply a short tag

@@ -12,6 +12,7 @@ docker-compose-dev-stack/reference/backend.env.example  backend/.env.example
 docker-compose-dev-stack/reference/docker-compose.yml  docker-compose.yml
 docker-compose-dev-stack/reference/frontend.Dockerfile  frontend/Dockerfile
 docker-compose-dev-stack/reference/generate-secrets.sh  scripts/generate-secrets.sh
+docker-compose-dev-stack/reference/nginx.conf.template  frontend/nginx.conf.template
 docker-compose-dev-stack/reference/nodemon.json  backend/nodemon.json
 docker-compose-dev-stack/reference/root.env.example  .env.example
 express-rbac-permissions/reference/admin.controller.js  backend/src/controllers/admin.controller.js
@@ -58,6 +59,7 @@ security-scanning-ci/reference/codeql.yml  .github/workflows/codeql.yml
 security-scanning-ci/reference/eslint.config.js  backend/eslint.config.js
 security-scanning-ci/reference/smoke-test.sh  scripts/smoke-test.sh
 security-scanning-ci/reference/ui-test.mjs  e2e/ui-test.mjs
+security-scanning-ci/reference/unit-tests/authGuards.test.js  backend/test/authGuards.test.js
 security-scanning-ci/reference/unit-tests/backupCodes.test.js  backend/test/backupCodes.test.js
 security-scanning-ci/reference/unit-tests/crypto.test.js  backend/test/crypto.test.js
 security-scanning-ci/reference/unit-tests/csrf.test.js  backend/test/csrf.test.js

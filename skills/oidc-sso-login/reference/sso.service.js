@@ -2,6 +2,7 @@ import * as oidcClientService from './oidcClient.service.js';
 import * as facebookService from './facebook.service.js';
 import { findByOAuthIdentity, linkOAuthIdentity, createUserFromOAuth, findByEmail } from './user.service.js';
 import { recordEvent } from './audit.service.js';
+import { isUniqueViolation } from '../utils/errors.js';
 
 function serviceFor(provider) {
   return provider.type === 'facebook' ? facebookService : oidcClientService;
@@ -52,13 +53,25 @@ async function findOrCreateUserFromIdentity(providerId, identity) {
   const canUseRealEmail = normalizedEmail && !existingByEmail;
   const newAccountEmail = canUseRealEmail ? normalizedEmail : `${providerId}.${providerUserId}@sso.local`;
 
-  const user = await createUserFromOAuth({ email: newAccountEmail, fullName: name || newAccountEmail });
-  await linkOAuthIdentity(user.id, providerId, providerUserId, rawEmail ?? null);
+  const user = await createUserFromOAuth({
+    email: newAccountEmail,
+    fullName: name || newAccountEmail,
+    provider: providerId,
+    providerUserId,
+    providerEmail: rawEmail ?? null,
+  });
   await recordEvent({ userId: user.id, eventType: 'sso_user_created', metadata: { provider: providerId } });
   return user;
 }
 
 export async function completeLogin(provider, req, statePayload) {
   const identity = await serviceFor(provider).completeLogin(provider, req, statePayload);
-  return findOrCreateUserFromIdentity(provider.id, identity);
+  try {
+    return await findOrCreateUserFromIdentity(provider.id, identity);
+  } catch (err) {
+    // Two first logins at once (double click, two tabs): the other one created
+    // the account between our lookup and our insert, so look again - once.
+    if (!isUniqueViolation(err)) throw err;
+    return findOrCreateUserFromIdentity(provider.id, identity);
+  }
 }

@@ -11,6 +11,9 @@
     sso_expired: 'That sign-in attempt expired, please try again.',
     sso_denied: 'Sign-in was cancelled or denied by the provider.',
     sso_failed: 'Sign-in failed, please try again.',
+    account_disabled: 'This account has been disabled. Contact an administrator.',
+    // Not from SSO: the 2FA page sends people here when the login step has expired.
+    session_expired: 'Your sign-in session expired, please sign in again.',
   };
 
   let email = $state('');

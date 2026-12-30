@@ -35,9 +35,17 @@ export const startLogin = asyncHandler(async (req, res) => {
   const provider = getProvider(req.params.provider);
   if (!provider?.enabled) return redirectToLoginError(res, 'unknown_provider');
 
-  const { authorizationUrl, state } = await ssoService.beginLogin(provider);
-  issueSsoStateCookie(res, state);
-  res.redirect(authorizationUrl);
+  let login;
+  try {
+    login = await ssoService.beginLogin(provider);
+  } catch (err) {
+    // Usually discovery failing because the provider is down. This is a page
+    // navigation, so go back to the login page instead of showing a JSON 500.
+    logger.error(`[sso] ${provider.id} login could not be started`, err);
+    return redirectToLoginError(res, 'sso_failed');
+  }
+  issueSsoStateCookie(res, login.state);
+  res.redirect(login.authorizationUrl);
 });
 
 export const handleCallback = asyncHandler(async (req, res) => {
@@ -83,7 +91,8 @@ export const handleCallback = asyncHandler(async (req, res) => {
       ipAddress: req.ip,
       metadata: { provider: provider.id, reason: 'account_disabled' },
     });
-    return redirectToLoginError(res, 'sso_denied');
+    // Safe to say: the provider has just confirmed this is the account's owner.
+    return redirectToLoginError(res, 'account_disabled');
   }
 
   await recordEvent({

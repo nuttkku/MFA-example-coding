@@ -1,0 +1,40 @@
+# Vite puts a content hash in every file name under /assets/, so those can be
+# cached forever; index.html must be revalidated or it would keep pointing at
+# assets from the previous release.
+map $uri $cache_expires {
+  default    epoch;
+  ~^/assets/ max;
+}
+
+server {
+  listen 8080;
+  server_tokens off;
+  root /usr/share/nginx/html;
+
+  # Hash routing (#/login): the server only ever sees real files, so there is no
+  # index.html fallback and a missing file is a real 404.
+  location / {
+    expires $cache_expires;
+
+    # data: is the 2FA QR code; the components use inline style attributes.
+    add_header Content-Security-Policy "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'" always;
+    add_header X-Content-Type-Options nosniff always;
+    add_header Referrer-Policy same-origin always;
+  }
+
+  # The backend's own helmet() headers cover these responses.
+  location /api/ {
+    # A variable makes nginx look the name up per request instead of once at
+    # startup, so it starts without the backend and follows it to a new IP.
+    resolver ${NGINX_LOCAL_RESOLVERS} valid=10s;
+    set $api ${API_PROXY_TARGET};
+    proxy_pass $api;
+
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    # Appended, so the last entry is always the address nginx itself saw. Run the
+    # backend with TRUST_PROXY=1 to use it for rate limits and the audit log.
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+  }
+}

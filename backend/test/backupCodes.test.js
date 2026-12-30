@@ -31,3 +31,12 @@ test('backup codes are told apart from 6-digit TOTP codes', () => {
   assert.equal(looksLikeBackupCode('abcdefgh'), true);
   assert.equal(looksLikeBackupCode('123456'), false);
 });
+
+test('a code typed without its dash, in lower case or with spaces still verifies', async () => {
+  const { plainCodes, hashedCodes } = await generateBackupCodes();
+  const compact = plainCodes[0].replace('-', '');
+  for (const typed of [compact, compact.toLowerCase(), ` ${compact.slice(0, 4)} ${compact.slice(4)} `]) {
+    assert.equal(normalizeBackupCode(typed), plainCodes[0]);
+    assert.equal(await verifySecret(normalizeBackupCode(typed), hashedCodes[0]), true);
+  }
+});

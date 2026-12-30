@@ -11,7 +11,10 @@ Files in `reference/`: `vite.config.js`, `package.json`, `App.svelte`, `main.js`
 ## Structure
 
 - `lib/api.js` - the only `fetch` wrapper (`credentials: 'include'`, CSRF header; see `csrf-double-submit-spa`).
-- `lib/guards.js` - `authGuard`, `adminGuard`, `userManagementReadGuard`, attached via `wrap({ conditions })`.
+- `lib/guards.js` - `authGuard`, `passwordCurrentGuard`, `adminGuard`, `userManagementReadGuard`, attached via
+  `wrap({ conditions })`. `onConditionsFailed` picks the destination and uses `replace`, not `push` (Back would bounce).
+  `'/'` is a route whose condition always fails, so it forwards to the dashboard or login instead of the 404 page.
+- Show errors where the user is looking: inside an open modal, and not wiped by the list reload that follows.
 - `lib/stores/auth.js` - session state; calls `GET /auth/me` on mount.
 - Routing: `svelte-spa-router` v5 (hash `#/...`) - plain SPA, no SvelteKit needed.
 - Dev: Vite proxies `/api/*` to the backend, so the browser sees a single origin (cookies are same-origin,

@@ -23,6 +23,17 @@ function userHandleFor(userId) {
   return isoUint8Array.fromUTF8String(userId);
 }
 
+// Returns null for anything that isn't valid base64url text: the value comes from
+// the request body, so a malformed one is a failed login, not a server error.
+export function decodeUserHandle(userHandle) {
+  if (typeof userHandle !== 'string') return null;
+  try {
+    return isoUint8Array.toUTF8String(isoBase64URL.toBuffer(userHandle));
+  } catch {
+    return null;
+  }
+}
+
 // --- Challenges -------------------------------------------------------------
 
 export async function createChallenge({ userId = null, purpose, challenge }) {
@@ -186,7 +197,7 @@ export async function verifyAuthentication(
   // For a discoverable credential the authenticator also returns the user
   // handle it stored at registration; it must match the credential's owner.
   const userHandle = response.response?.userHandle;
-  if (userHandle && isoUint8Array.toUTF8String(isoBase64URL.toBuffer(userHandle)) !== record.user_id) {
+  if (userHandle && decodeUserHandle(userHandle) !== record.user_id) {
     return { userId: null, reason: 'user_handle_mismatch', ownerId: record.user_id };
   }
 

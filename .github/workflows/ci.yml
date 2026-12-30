@@ -38,7 +38,7 @@ jobs:
       - uses: actions/checkout@v7
       - name: Run Semgrep
         run: |
-          docker run --rm -v "${{ github.workspace }}:/src" semgrep/semgrep \
+          docker run --rm -v "${{ github.workspace }}:/src" semgrep/semgrep:1.190.0 \
             semgrep scan \
               --config p/security-audit --config p/secrets --config p/javascript --config p/nodejsscan \
               --exclude node_modules --exclude "*.md" \
@@ -63,7 +63,9 @@ jobs:
         working-directory: ${{ matrix.workspace }}
       - run: npm run lint
         working-directory: ${{ matrix.workspace }}
+      # Checks the whole repo, so once is enough.
       - name: Prettier (JS files only - see .prettierignore)
+        if: matrix.workspace == 'backend'
         run: npx --yes prettier@3.9.10 --check .
       - name: Unit tests (no database needed)
         if: matrix.workspace == 'backend'
@@ -77,7 +79,8 @@ jobs:
       - uses: actions/checkout@v7
       - name: Scan lockfiles against the OSV database
         run: |
-          docker run --rm -v "${{ github.workspace }}:/src" ghcr.io/google/osv-scanner:latest             scan source -r /src
+          docker run --rm -v "${{ github.workspace }}:/src" ghcr.io/google/osv-scanner:v2.8.1 \
+            scan source -r /src
 
   secret-scan:
     name: Gitleaks (secrets in git history)
@@ -88,7 +91,8 @@ jobs:
           fetch-depth: 0
       - name: Run Gitleaks
         run: |
-          docker run --rm -v "${{ github.workspace }}:/repo" zricethezav/gitleaks:latest             detect --source /repo --no-banner --redact
+          docker run --rm -v "${{ github.workspace }}:/repo" zricethezav/gitleaks:v8.30.1 \
+            detect --source /repo --no-banner --redact
 
   skills-sync:
     name: skills/ and .claude/skills/ are in sync
@@ -124,11 +128,13 @@ jobs:
           # app's runtime code, so it's excluded rather than chased CVE by CVE.
           - service: backend
             skip_dirs: /usr/local/lib/node_modules/npm
+          # The published frontend image is nginx + static files: no npm in it.
           - service: frontend
-            skip_dirs: /usr/local/lib/node_modules/npm
+            skip_dirs: ""
     steps:
       - uses: actions/checkout@v7
 
+      # The default stage (prod), i.e. exactly what cd.yml publishes.
       - name: Build image
         run: docker build -t mfa-example-${{ matrix.service }}:scan ./${{ matrix.service }}
 
