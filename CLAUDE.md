@@ -15,6 +15,7 @@
 >    ทดสอบมือแล้วปล่อยผ่าน — สองตัวนี้คือ regression test ที่ CI มี
 > 4. ถ้าแก้โค้ดที่มี skill ตรงกันใน [skills/](skills/README.md) (2FA/passkey/RBAC/SSO/session/CSRF/CI/frontend/compose) ให้รีเฟรช `reference/` และ SKILL.md ด้วย
 > 5. **อัปเดตไฟล์นี้ (CLAUDE.md)** ด้วยการตัดสินใจ/เหตุผลใหม่ที่เกิดขึ้น และอัปเดต [README.md](README.md)
+>    (อังกฤษ) **พร้อมกับ** [README.th.md](README.th.md) (ไทย) ให้เนื้อหาตรงกัน
 >    ถ้ากระทบสิ่งที่ผู้ใช้เห็น (ขั้นตอนติดตั้ง/ตัวแปร env/API/flow) แล้ว commit + push เสมอ — นี่คือ
 >    ข้อตกลงถาวรของโปรเจกต์นี้ ไม่ต้องรอให้สั่งซ้ำทุกครั้ง
 
@@ -34,7 +35,7 @@
 
 Stack: **Svelte 5 + Vite 8** (frontend) / **Node.js + Express** (backend) / **PostgreSQL 16** (database)
 
-ดู [README.md](README.md) สำหรับคำอธิบายขั้นตอนการทำงานแบบละเอียด (ใช้เป็นแหล่งเรียนรู้) และวิธีรัน,
+ดู [README.th.md](README.th.md) (อังกฤษ: [README.md](README.md)) สำหรับคำอธิบายขั้นตอนการทำงานแบบละเอียด (ใช้เป็นแหล่งเรียนรู้) และวิธีรัน,
 ดู [CI-CD.md](CI-CD.md) สำหรับกระบวนการพัฒนา/ตรวจสอบอัตโนมัติ, ดู [CREDIT.md](CREDIT.md) สำหรับรายชื่อ
 open-source software/บริการที่ใช้ในโปรเจกต์
 
@@ -44,6 +45,10 @@ package/image `mfa-example-*`, DB default `mfa_app`/`mfa_example`, issuer defaul
 ตั้งใจคงไว้ เพราะ implement จริงคือ 2FA และเปลี่ยนตรงนั้นจะเป็น breaking change ของ API/schema/env โดยไม่ได้อะไร —
 ผลข้างเคียงของการเปลี่ยนชื่อ compose project (volume ใหม่ ข้อมูลเดิมยังอยู่ใน volume ชื่อเก่า) อธิบายพร้อมวิธีย้ายไว้ใน
 README หัวข้อ "ย้ายจากชื่อเดิม" ชื่อ repo บน GitHub ต้องเปลี่ยนเองที่ Settings ของ repo (GitHub redirect URL เดิมให้)
+
+**มาตรฐานที่อ้างอิงอยู่ที่ [docs/STANDARDS.md](docs/STANDARDS.md)** — ผูกแต่ละขั้นตอนกับมาตรฐาน เลขข้อ และไฟล์ที่ implement
+(ตรวจเลขข้อกับตัวเอกสารจริงแล้ว 2026-12-30) พร้อมหัวข้อ Known gaps ของจุดที่โค้ดยังไม่ตรง เพิ่ม/แก้ flow ด้านความปลอดภัย
+หรือปิด gap แล้วต้องแก้ไฟล์นี้ด้วย **ห้ามเขียนว่า "ตรงมาตรฐาน" โดยไม่ได้เปิดข้อนั้นอ่าน**
 
 ## สถาปัตยกรรม
 
@@ -110,7 +115,7 @@ password/2FA ส่วน `loadPreAuthUser()` ใน `auth.controller.js` เช
 ซึ่งล้าง `totp_secret_enc`/`totp_enabled` กลับไปเป็นค่าว่าง — แปลว่า login ครั้งต่อไปของ user
 คนนั้นจะตกไปที่ stage `setup` ใหม่ทั้งหมด (บังคับตั้งใหม่ ไม่ใช่ทางลัดข้าม 2FA)
 
-ดูรายละเอียด sequence diagram ทั้งหมดใน [README.md](README.md#-ขั้นตอนการทำงานของ-2fa)
+ดูรายละเอียด sequence diagram ทั้งหมดใน [README.th.md](README.th.md#-ขั้นตอนการทำงานของ-2fa)
 
 ## SSO / OIDC (Facebook, LINE, Keycloak, generic OIDC)
 
@@ -212,7 +217,7 @@ CBOR/COSE/signature verification เอง เหตุผลเดียวก�
 1. **Login แบบไม่ใช้รหัสผ่าน** (`/login/options` + `/login/verify`) ออก session เต็มตรง ๆ — **นี่คือข้อยกเว้นเดียวของกฎ "ทุก
    login ต้องผ่าน pre-auth stage"** และไม่ได้ขัดกับเจตนา "บังคับ 2FA" เพราะ server บังคับ `requireUserVerification: true`
    (เช็ค flag UV ใน authenticator data ที่ถูกเซ็นมา ไม่ใช่แค่ขอผ่าน options ที่ client ข้ามได้) → passkey + biometric/PIN เป็น
-   multi-factor ในตัว (NIST SP 800-63B) **ห้ามลด `userVerification` ของ path นี้เป็น `preferred`** ไม่งั้นมันจะกลายเป็น login
+   multi-factor ในตัว (NIST SP 800-63B-4 §3.1.7) **ห้ามลด `userVerification` ของ path นี้เป็น `preferred`** ไม่งั้นมันจะกลายเป็น login
    ปัจจัยเดียวจริง ๆ
 2. **แทนโค้ด TOTP ในขั้น verify** (`/2fa/options` + `/2fa/verify`, ต้องมี pre-auth cookie stage `verify`) — ปัจจัยแรกผ่านแล้ว
    จึงใช้ UV `preferred`/ไม่บังคับ, `allowCredentials` จำกัดเฉพาะของ user นั้น, ผิดแล้วนับเข้า 2FA lockout ตัวเดียวกับ TOTP
@@ -659,6 +664,13 @@ dismiss ใน GitHub Code scanning แล้ว) และ `log-injection` ท�
 | Frontend ไม่เคยเรียก `/auth/refresh` | Gemini | ดูหัวข้อ Token/Cookie |
 | `image-scan` ไม่มี `fail-fast: false` — backend แดงแล้ว frontend ถูก cancel | Gemini | เพิ่ม |
 
+### รอบ 9 (อัปเดต dependency, 2026-12-30)
+
+CI แดงทุก PR เพราะ advisory ใหม่: `vite` (critical, RCE ผ่าน dev server ที่เปิดออก network), `cross-spawn` (critical/high),
+`semver`, `minimatch`, `postcss-selector-parser` — แก้ด้วย `npm update` ทั้ง 3 โฟลเดอร์ใน PR เดียว (แยกทีละตัวแบบ PR ของ
+Dependabot/Snyk แต่ละอันยังแดงเพราะ advisory ตัวอื่น) `deepmerge` หลุดจาก dependency tree แล้ว จึงลบ
+`frontend/osv-scanner.toml` ที่ ignore มันไว้
+
 **บทเรียนที่ต้องจำ**: (1) retry ของ CSRF ต้องเฉพาะ `code: 'csrf'` ไม่ใช่ทุก 403 (2) บน Windows รัน smoke test ใน Linux container
 (3) Semgrep ใน container อาจสแกนแค่ไม่กี่ไฟล์ ให้ระบุ path แล้วดู `Targets scanned` (4) zod 4: `z.record(z.string(), z.unknown())`
 
@@ -668,7 +680,7 @@ dismiss ใน GitHub Code scanning แล้ว) และ `log-injection` ท�
 ครบก่อน import ทุกครั้ง ไม่อ่าน `backend/.env` ของเครื่อง): AES-GCM + truncated tag, backup codes, RBAC matrix, token แต่ละประเภท
 ปลอมแทนกันไม่ได้ + `alg: none`/HS512 ถูกปฏิเสธ, CSRF origin guard + double-submit, error handler tag `code: 'csrf'`, log injection,
 schema (รวม zod 4 `z.record`) ส่วนที่แตะ DB (TOTP replay, refresh rotation, SSO linking) ยังทดสอบผ่าน smoke test เท่านั้น
-**ESLint 9** (flat config) ทั้ง backend/frontend ห้าม `{@html}` และ `eval` — รอบแรกจับ `{#each}` ที่ไม่มี key 3 จุด
+**ESLint 10** (flat config) ทั้ง backend/frontend ห้าม `{@html}` และ `eval` — รอบแรกจับ `{#each}` ที่ไม่มี key 3 จุด
 **Prettier** ใช้กับไฟล์ `.js` เท่านั้น (Svelte ต้องใช้ plugin เพิ่ม) จัดรูปแบบทั้ง repo ครั้งเดียวใน commit แยก แล้วรัน smoke + UI test ยืนยันว่าไม่เปลี่ยนพฤติกรรม
 CI job `quality` รันทั้งสามอย่าง
 

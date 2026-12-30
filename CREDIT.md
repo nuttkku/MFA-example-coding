@@ -3,11 +3,13 @@
 โปรเจกต์นี้สร้างขึ้นด้วยความช่วยเหลือของ [Claude Code](https://claude.com/claude-code) (Anthropic)
 และใช้ open-source software / บริการต่อไปนี้ ขอขอบคุณผู้พัฒนาและ maintainer ของทุกโครงการ
 
+มาตรฐานและเอกสารที่อ้างอิง (NIST, W3C, IETF, OpenID, OWASP) อยู่ใน [docs/STANDARDS.md](docs/STANDARDS.md)
+
 ## Runtime & ภาษา
 
 | ชื่อ | ใช้ทำอะไร |
 |---|---|
-| [Node.js](https://nodejs.org) 20 | JavaScript runtime ของ backend และเครื่องมือ build ฝั่ง frontend |
+| [Node.js](https://nodejs.org) 26 | JavaScript runtime ของ backend และเครื่องมือ build ฝั่ง frontend |
 | [PostgreSQL](https://www.postgresql.org) 16 | ฐานข้อมูล |
 | [Docker](https://www.docker.com) / [Docker Compose](https://docs.docker.com/compose/) | รันทั้งระบบเป็น container |
 
@@ -30,6 +32,7 @@
 | [express-rate-limit](https://github.com/express-rate-limit/express-rate-limit) | Rate limit endpoint login/2FA |
 | [rate-limit-redis](https://github.com/express-rate-limit/rate-limit-redis) + [node-redis](https://github.com/redis/node-redis) | (optional) เก็บ counter ของ rate limiter ใน Redis เมื่อตั้ง `REDIS_URL` |
 | [Redis](https://redis.io) | (optional) ใน `docker-compose.redis.yml` |
+| [csrf-csrf](https://github.com/Psifi-Solutions/csrf-csrf) | CSRF token แบบ double-submit |
 | [morgan](https://github.com/expressjs/morgan) | HTTP request logging |
 | [dotenv](https://github.com/motdotla/dotenv) | โหลดตัวแปรจากไฟล์ `.env` |
 | [nodemon](https://nodemon.io) | Auto-restart backend ตอนพัฒนา |
@@ -59,6 +62,11 @@
 | [npm audit](https://docs.npmjs.com/cli/commands/npm-audit) | สแกนช่องโหว่ของ dependency |
 | [Semgrep](https://semgrep.dev) (ruleset `p/security-audit`, `p/secrets`, `p/javascript`, `p/nodejsscan`) | Static analysis หา pattern ที่เป็นช่องโหว่ในโค้ด |
 | [Trivy](https://trivy.dev) (Aqua Security) | สแกนช่องโหว่ของ container image ที่ build เสร็จ (OS package + dependency) |
+| [OSV-Scanner](https://google.github.io/osv-scanner/) (Google) | สแกน lockfile กับฐานข้อมูล OSV |
+| [Gitleaks](https://github.com/gitleaks/gitleaks) | หา secret ใน git history |
+| [CodeQL](https://codeql.github.com) (GitHub) | Static analysis แบบ data-flow |
+| [ESLint](https://eslint.org) + [eslint-plugin-svelte](https://github.com/sveltejs/eslint-plugin-svelte) | Lint โค้ด |
+| [Prettier](https://prettier.io) | ตรวจรูปแบบโค้ด |
 | [Snyk](https://snyk.io) | สแกน dependency ผ่าน GitHub integration แล้วเปิด PR แก้ช่องโหว่ให้อัตโนมัติ |
 | [Playwright](https://playwright.dev) (Microsoft) | ขับ browser (Chromium) ทดสอบหน้าเว็บจริงแบบ end-to-end (`e2e/ui-test.mjs`) |
 | [GitHub Actions](https://github.com/features/actions) | รัน CI (audit/scan/build/smoke test/UI test) และ CD (publish image) |
@@ -79,6 +87,6 @@
 
 | ชื่อ | ใช้ทำอะไร |
 |---|---|
-| [node:20-alpine](https://hub.docker.com/_/node) | Base image ของ backend และ frontend container |
+| [node:26-alpine](https://hub.docker.com/_/node) | Base image ของ backend และ frontend container |
 | [postgres:16-alpine](https://hub.docker.com/_/postgres) | Base image ของ database container |
 | [quay.io/keycloak/keycloak](https://quay.io/repository/keycloak/keycloak) | Base image ของ Keycloak addon container |
