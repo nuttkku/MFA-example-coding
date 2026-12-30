@@ -486,7 +486,7 @@ setup บังคับเหมือนบัญชีอื่นทุก�
   ในตัวอย่างเพื่อการเรียนรู้
 - Rate limiter ใช้ in-memory store เป็นค่าเริ่มต้น (พอสำหรับ instance เดียว) — ถ้าตั้ง `REDIS_URL` จะใช้ Redis ร่วมกันผ่าน
   `rate-limit-redis` (`config/redis.js` + `docker-compose.redis.yml`) แต่ละ limiter มี prefix ของตัวเอง (`rl:login:` ฯลฯ)
-  ใช้ `rate-limit-redis@6` คู่กับ `express-rate-limit` v8 (ทดสอบ smoke test ผ่าน `docker-compose.redis.yml` แล้ว counter ของทุก limiter อยู่ใน Redis — CI ไม่ได้รันแบบมี Redis) Redis ล่มตอน request → route ที่มี limiter
+  ใช้ `rate-limit-redis@6` คู่กับ `express-rate-limit` v8 และ `redis@6` (node-redis 6 ใช้ RESP3 เป็นค่าเริ่มต้น; ทดสอบ smoke test ผ่าน `docker-compose.redis.yml` แล้ว counter ของทุก limiter อยู่ใน Redis — CI ไม่ได้รันแบบมี Redis) Redis ล่มตอน request → route ที่มี limiter
   ตอบ 500 (ตั้งใจไม่ fail-open) เชื่อมต่อด้วย top-level await ตอน import เพราะ store โหลด Lua script ทันทีที่สร้าง
 - **Account lockout ไม่ครอบคลุม SSO login** (ดูเหตุผลเต็มในหัวข้อ SSO ด้านบน) — ตั้งใจ ไม่ใช่ช่องโหว่ที่ลืมปิด (เช่นเดียวกับ passkey login)
 - **ไม่มีบัญชีแบบ passkey อย่างเดียว** — ต้องตั้ง TOTP ก่อนลงทะเบียน passkey ได้ เพื่อให้มีทางกู้บัญชีเสมอ และยังไม่ทำ
